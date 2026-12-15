@@ -23,9 +23,10 @@ jobs:
         run: |
           cargo test --lib
           cargo build --locked --release --target wasm32-wasip2
-          mkdir -p package/dist
+          mkdir -p package/dist package/web
           cp target/wasm32-wasip2/release/open_apifox_sync.wasm package/dist/plugin.wasm
-          cp plugin.toml settings.json mapping.html package/
+          cp plugin.toml settings.json package/
+          cp web/index.html package/web/index.html
           openidea-plugin check package
           version=$(python3 -c "import tomllib; print(tomllib.load(open('plugin.toml','rb'))['version'])")
           (cd package && zip -qr "../open-apifox-sync-$version.oiplugin.zip" .)

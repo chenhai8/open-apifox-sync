@@ -13,7 +13,7 @@ required = ["editor.read", "project.read", "net:api.apifox.com", "secrets", "sto
 [[contributes.webTabs]]
 id = "mapping"
 title = "Apifox · 项目映射"
-web = "mapping.html"
+web = "web/index.html"
 restorable = false
 
 [[contributes.commands]]
