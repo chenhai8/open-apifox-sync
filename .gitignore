@@ -1,0 +1,6 @@
+/.sdk-ref/
+/target/
+/dist/
+/*.zip
+/.idea/
+.env

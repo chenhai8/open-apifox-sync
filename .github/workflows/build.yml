@@ -1,0 +1,38 @@
+name: Build open-apifox-sync
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare Rust and OpenIDEA 0.1.60
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add wasm32-wasip2
+          curl -fsSL https://github.com/l0ng-ai/openidea/releases/download/v0.1.60/openidea-plugin-linux-x86_64.gz -o cli.gz
+          echo "53625d2445b8737127d0f80c924d060c8e2700707df0242456b0ae20abf4a809  cli.gz" | sha256sum -c -
+          gzip -dc cli.gz > "$RUNNER_TEMP/openidea-plugin"
+          chmod +x "$RUNNER_TEMP/openidea-plugin"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+        shell: bash
+      - name: Run tests and build component
+        run: |
+          cargo test --lib
+          cargo build --locked --release --target wasm32-wasip2
+          mkdir -p package/dist
+          cp target/wasm32-wasip2/release/open_apifox_sync.wasm package/dist/plugin.wasm
+          cp plugin.toml settings.json package/
+          openidea-plugin check package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: open-apifox-sync
+          path: package/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-lock
+          path: Cargo.lock

@@ -1,0 +1,134 @@
+use super::*;
+use openidea_plugin::{HttpResponse, mock::MockHost};
+use std::cell::Cell;
+
+struct Fixture(Cell<usize>);
+
+impl schema::Sources for Fixture {
+    fn locate(&self, name: &str, paths: &[String]) -> Result<(String,String),String> {
+        self.0.set(self.0.get()+1);
+        let src = match name {
+            "R" => "package shared; public class R<T> { private T data; private int code; }",
+            "Item" => r#"package demo; public class Item {
+                /** 产品码 */ @NotBlank @JsonProperty("product") private String code;
+                private Status state;
+                private Item parent;
+                @JsonIgnore private String secret;
+                private static final long serialVersionUID = 1L;
+            }"#,
+            "Status" => "package demo; public enum Status { ON(1), OFF(0); }",
+            _ => return Err(format!("unexpected read {name}")),
+        };
+        Ok((paths[0].clone(),src.into()))
+    }
+}
+
+const EXAMPLE: &str = r#"
+package demo;
+import shared.R;
+import java.util.List;
+@RestController
+@RequestMapping(value="/factory")
+public class Orders {
+    /** 根据产品码查询
+     * @return 查询结果
+     */
+    @PostMapping(path="/item/{id}")
+    public R<List<Item>> get(@PathVariable("id") Long key, @RequestBody @Valid Item input) {
+        String ignore = "}"; // @GetMapping("/wrong")
+        return null;
+    }
+    @GetMapping("/other")
+    public Unrelated other() { return null; }
+}"#;
+
+#[test]
+fn reads_only_selected_dependencies_and_resolves_recursive_models() {
+    let source = Fixture(Cell::new(0));
+    let mut cache = Cache::default();
+    let mut models = Models::new(&mut cache,&source);
+    let c = java::parse(EXAMPLE).unwrap();
+    let (doc,list) = api::build(&c,EXAMPLE.find("return null"),&mut models).unwrap();
+    assert_eq!(list,vec!["POST /factory/item/{id}"]);
+    assert_eq!(source.0.get(),3);
+    let op = &doc["paths"]["/factory/item/{id}"]["post"];
+    assert_eq!(op["summary"],"根据产品码查询");
+    assert_eq!(op["parameters"][0]["name"],"id");
+    assert_eq!(op["parameters"][0]["schema"]["format"],"int64");
+    assert_eq!(op["requestBody"]["required"],true);
+    let schemas = &doc["components"]["schemas"];
+    let item = &schemas["Item"];
+    assert_eq!(item["required"],json!(["product"]));
+    assert_eq!(item["properties"]["product"]["description"],"产品码");
+    assert_eq!(item["properties"]["parent"]["$ref"],"#/components/schemas/Item");
+    assert_eq!(item["properties"].as_object().unwrap().len(),3);
+    assert_eq!(schemas["Status"]["enum"],json!(["ON","OFF"]));
+    let response = op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].as_str().unwrap();
+    assert_eq!(doc.pointer(&response[1..]).unwrap()["properties"]["data"]["items"]["$ref"],"#/components/schemas/Item");
+}
+
+#[test]
+fn blocks_feign_and_duplicate_routes() {
+    assert!(java::parse("@FeignClient(name=\"x\") interface Client {}").is_err());
+    assert!(java::parse("@FeignClient @RestController class Client {}").is_err());
+    let c = java::parse("@RestController class C { @GetMapping String a(){} @GetMapping String b(){} }").unwrap();
+    let mut cache = Cache::default();
+    let source = Fixture(Cell::new(0));
+    assert!(api::build(&c,None,&mut Models::new(&mut cache,&source)).unwrap_err().contains("重复"));
+}
+
+#[test]
+fn refreshes_changed_source() {
+    let mut cache = Cache::default();
+    let original = cache.read("A.java","class A { int x; }".into()).unwrap();
+    let same = cache.read("A.java","class A { int x; }".into()).unwrap();
+    assert!(std::rc::Rc::ptr_eq(&original,&same));
+    assert_eq!(cache.read("A.java","class A { long y; }".into()).unwrap().fields[0].name,"y");
+}
+
+const ROW: &str = r#"[{"enabled":true,"source":"biz","project":"15","module":"23","folder":"8","branch":"3"}]"#;
+
+#[test]
+fn ambiguous_or_missing_destination_stops_upload() {
+    let mut rows: Vec<Mapping> = serde_json::from_str(ROW).unwrap();
+    assert!(destination(&rows,Some("other")).is_err());
+    rows.append(&mut serde_json::from_str::<Vec<Mapping>>(ROW).unwrap());
+    assert!(destination(&rows,Some("produce/biz")).is_err());
+}
+
+#[test]
+fn upload_requires_confirmation_and_uses_selected_module() {
+    let mock = MockHost::install().with_capabilities(&["project.read","editor.read","secrets","net:api.apifox.com"]);
+    mock.set_setting("mappings",ROW);
+    mock.set_secret("token","dummy");
+    mock.open_editor("/project/biz/src/main/java/C.java","java",
+        r#"@RestController class C { @GetMapping("/a") String a(){} @PostMapping("/b") void b(){} }"#,
+        &[(0,30,0,30)]);
+    mock.on_fetch(|r| {
+        assert!(r.url.contains("/15/import-openapi"));
+        let body: Value = serde_json::from_slice(r.body.as_ref().unwrap()).unwrap();
+        let opts = &body["options"];
+        assert_eq!(opts["moduleId"],23);
+        assert_eq!(opts["targetBranchId"],3);
+        assert_eq!(opts["targetEndpointFolderId"],8);
+        assert_eq!(opts["deleteUnmatchedResources"],false);
+        assert_eq!(opts["endpointOverwriteBehavior"],"KEEP_EXISTING");
+        let doc: Value = serde_json::from_str(body["input"].as_str().unwrap()).unwrap();
+        assert_eq!(doc["paths"].as_object().unwrap().len(),2);
+        Ok(HttpResponse {status:200,headers:vec![],body:br#"{"data":{"counters":{"endpointCreated":2,"endpointUpdated":0,"endpointIgnored":0,"endpointFailed":0}}}"#.to_vec()})
+    });
+    let mut plugin = SyncPlugin::default();
+    mock.answer_next_prompt(None);
+    plugin.run_command("upload-class",&mock.invocation(),None).unwrap();
+    assert!(mock.requests().is_empty());
+    mock.answer_next_prompt(Some(&["ok"]));
+    plugin.run_command("upload-class",&mock.invocation(),None).unwrap();
+    assert_eq!(mock.requests().len(),1);
+}
+
+#[test]
+fn partial_import_is_an_error() {
+    assert!(report(json!({"data":{"counters":{"endpointCreated":1,"endpointUpdated":0,
+        "endpointIgnored":0,"endpointFailed":0,"schemaFailed":1}}})).is_err());
+    assert!(report(json!({})).is_err());
+}
