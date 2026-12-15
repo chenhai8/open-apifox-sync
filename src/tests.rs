@@ -98,7 +98,7 @@ fn ambiguous_or_missing_destination_stops_upload() {
 
 #[test]
 fn upload_requires_confirmation_and_uses_selected_module() {
-    let mock = MockHost::install().with_capabilities(&["project.read","editor.read","secrets","net:api.apifox.com"]);
+    let mock = MockHost::install().with_capabilities(&["project.read","editor.read","storage","secrets","net:api.apifox.com"]);
     mock.set_setting("mappings",ROW);
     mock.set_secret("token","dummy");
     mock.open_editor("/project/biz/src/main/java/C.java","java",
@@ -124,6 +124,48 @@ fn upload_requires_confirmation_and_uses_selected_module() {
     mock.answer_next_prompt(Some(&["ok"]));
     plugin.run_command("upload-class",&mock.invocation(),None).unwrap();
     assert_eq!(mock.requests().len(),1);
+}
+
+
+#[test]
+fn token_test_needs_no_mapping_and_never_exports() {
+    let mock = MockHost::install().with_capabilities(&["secrets","net:api.apifox.com"]);
+    assert!(test_token().is_err());
+    assert!(mock.requests().is_empty());
+    mock.set_secret("token","dummy");
+    mock.on_fetch(|r| {
+        assert_eq!(r.method,"GET");
+        assert_eq!(r.url,"https://api.apifox.com/api/v1/user-projects");
+        assert!(r.body.is_none());
+        Ok(HttpResponse {status:200,headers:vec![],body:br#"{"success":true,"data":[]}"#.to_vec()})
+    });
+    test_token().unwrap();
+    assert_eq!(mock.requests().len(),1);
+}
+
+#[test]
+fn folder_list_includes_selected_branch_and_module() {
+    let mock = MockHost::install().with_capabilities(&["secrets","net:api.apifox.com"]);
+    mock.set_secret("token","dummy");
+    mock.on_fetch(|r| {
+        assert!(r.url.ends_with("/projects/15/api-folders?branchId=3&moduleId=23"));
+        assert!(r.headers.iter().any(|(k,v)| k=="X-Branch-Id" && v=="3"));
+        let data = json!({"success":true,"data":[{"id":7,"name":"Orders","children":[{"id":"8","name":"Read"}]}]});
+        Ok(HttpResponse {status:200,headers:vec![],body:data.to_string().into_bytes()})
+    });
+    let rows = config::list("api-folders",&json!({"project":"15","module":"23","branch":"3"})).unwrap();
+    assert_eq!(rows[1],json!({"id":"8","name":"Orders / Read"}));
+    assert!(config::list("modules",&json!({"project":"15/other"})).is_err());
+    assert_eq!(mock.requests().len(),1);
+}
+
+#[test]
+fn mapping_storage_is_scoped_to_the_open_project() {
+    let mock = MockHost::install().with_capabilities(&["storage","project.read"]);
+    mock.set_setting("mappings","[]");
+    host::storage::set(&config::key("/first"),ROW).unwrap();
+    assert_eq!(mappings("/first").unwrap()[0].project,"15");
+    assert!(mappings("/second").unwrap().is_empty());
 }
 
 #[test]

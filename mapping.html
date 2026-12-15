@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apifox · 项目映射</title>
+<style>
+:root{color-scheme:dark;--bg:#181b21;--panel:#22262e;--line:#393f4d;--text:#edf0f6;--soft:#a2aec3;--accent:#93b5ff;--ok:#60d8b1;--bad:#ff9898}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f5f7fb;--panel:white;--line:#d5dce7;--text:#172438;--soft:#54637d;--accent:#2455bd;--ok:#007355;--bad:#b12040}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:960px;margin:auto;padding:26px 5%}h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:-.5px}h2{font-size:16px}
+header,footer,.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+section,article{background:var(--panel);border:1px solid var(--line);padding:18px;border-radius:12px;margin:12px 0}
+section{margin-bottom:28px}small,p,label{font-size:13px;color:var(--soft)}small{color:var(--accent);font-weight:600}
+input,select,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:7px;background:var(--bg);padding:7px 10px;min-width:0}
+input:not([type=checkbox]),select{width:100%;color:var(--text);display:block;margin-top:4px}
+input[type=checkbox]{accent-color:#527feb;vertical-align:middle}
+button{cursor:pointer;font-weight:500}button:hover{border-color:var(--accent)}:focus-visible{outline:2px solid var(--accent)}
+button.primary{background:#315ed1;color:white;border-color:transparent}button:disabled{opacity:.55;cursor:wait}
+summary{cursor:pointer;color:var(--accent)}details{margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:12px;margin:12px 0}
+#auth{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:12px 0}#auth input{flex:1 1 230px}
+footer{position:sticky;bottom:0;padding:14px 0;background:var(--bg);border-top:1px solid var(--line)}
+[data-tone=ok]{color:var(--ok)}[data-tone=bad],.remove{color:var(--bad)}
+#empty{padding:24px 0;text-align:center}#rows:not(:empty)+#empty{display:none}
+</style>
+<main>
+<small>open-apifox-sync　/　当前工作区</small>
+<h1>上传到 Apifox</h1>
+<section>
+<header><h2>API 访问令牌</h2><small>api.apifox.com</small></header>
+<div id="auth"><input type="password" autocomplete="off" aria-label="访问令牌" id="token" placeholder="粘贴令牌，保存在 OpenIDEA Secrets"><button class="primary" id="test" disabled>保存并测试</button></div>
+<p id="notice" role="status">正在读取配置…</p>
+</section>
+<header><h2>模块映射</h2><button id="add" disabled>＋ 添加映射</button></header>
+<p>选择代码模块和目标项目。分支默认主分支，目录默认根目录。</p>
+<div id="rows"></div><p id="empty">还没有映射，点击「添加映射」开始。</p>
+<footer><p id="status" role="status"></p><button id="save" disabled class="primary">保存当前项目映射</button></footer>
+</main>
+<template id="card">
+<article>
+<div class="bar"><label><input type="checkbox" class="enabled"> 启用映射</label><button class="remove">移除</button></div>
+<div class="grid">
+<label>代码模块<select class="source"></select></label>
+<label>搜索项目<input type="search" placeholder="名称、团队或 ID"></label>
+<label>Apifox 项目<select class="project"></select></label>
+</div>
+<div class="grid">
+<label>分支 / 版本<select class="branch"></select></label>
+<label>模块<select class="module"></select></label>
+<label>接口目录<select class="folder"></select></label>
+</div>
+<details><summary>手动填写目标 ID</summary>
+<div class="grid">
+<label>项目 ID<input inputmode="numeric"></label><label>分支 ID<input inputmode="numeric" placeholder="主分支"></label>
+<label>模块 ID<input inputmode="numeric"></label><label>目录 ID<input inputmode="numeric" placeholder="根目录"></label>
+</div><button class="apply">应用到当前行</button></details>
+<div class="bar"><p role="status"></p><button class="refresh">刷新目标列表</button></div>
+</article>
+</template>
+<script>
+const $=id=>document.getElementById(id)
+const pending=new Map(), cards=new Map()
+let seq=0, projects=[], sources=[], revision=0, account=0
+function note(el,text,tone=''){el.textContent=text; el.dataset.tone=tone}
+function changed(){revision++;note($('status'),'映射有未保存的更改')}
+function call(op,args={}){
+  return new Promise((resolve,reject)=>{
+    const id=++seq
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error('请求超时，请检查连接或重新打开映射页'))},30000)
+    pending.set(id,{resolve,reject,timer})
+    openidea.postMessage(JSON.stringify({id,op,...args}))
+  })
+}
+openidea.onMessage(raw=>{
+  const reply=typeof raw==='string'?JSON.parse(raw):raw
+  const task=pending.get(reply.id)
+  if(!task)return
+  clearTimeout(task.timer);pending.delete(reply.id)
+  if(reply.error)task.reject(Error(reply.error))
+  else task.resolve(reply.data)
+})
+function fill(el,items,current,placeholder){
+  const options=[new Option(placeholder,'')]
+  for(const item of items)options.push(new Option(item.name+(item.id===item.name?'':' · '+item.id),item.id))
+  if(current&&!items.some(i=>i.id===current))options.push(new Option('已选 · '+current,current))
+  el.replaceChildren(...options)
+  el.value=current||''
+}
+function add(row={}){
+  const card=$('card').content.firstElementChild.cloneNode(true)
+  const one=s=>card.querySelector(s)
+  const [source,project,branch,module,folder]=card.querySelectorAll('select')
+  const filter=one('[type=search]'), enabled=one('.enabled'), tip=one('p')
+  enabled.checked=row.enabled??true
+  let version=0
+  function showProjects(value){
+    const q=filter.value.trim().toLowerCase()
+    fill(project,projects.filter(p=>(p.name+' '+p.id).toLowerCase().includes(q)),value,'请选择项目')
+  }
+  function snapshot(){return {enabled:enabled.checked,source:source.value,project:project.value,branch:branch.value,module:module.value,folder:folder.value}}
+  async function load(level){
+    const generation=++version, session=account, data=snapshot()
+    const valid=()=>generation===version&&session===account&&card.isConnected
+    if(!data.project){note(tip,'请先测试令牌并选择项目');return}
+    note(tip,'正在加载目标列表…')
+    try{
+      const errors=[]
+      if(level===0){
+        const results=await Promise.allSettled(['api-versions','sprint-branches'].map(op=>call(op,data)))
+        if(!valid())return
+        const branches=new Map()
+        for(const result of results){
+          if(result.status==='rejected')errors.push(result.reason.message)
+          else for(const b of result.value)branches.set(b.id,b)
+        }
+        fill(branch,[...branches.values()],data.branch,'主分支')
+      }
+      if(level<=1){
+        const modules=await call('modules',data)
+        if(!valid())return
+        fill(module,modules,data.module,'请选择模块')
+        if(!modules.length)errors.push('当前分支无可选模块')
+      }
+      if(data.module){
+        const folders=await call('api-folders',data)
+        if(!valid())return
+        fill(folder,folders,data.folder,'根目录')
+      }
+      note(tip,errors.join(' · ')||'列表已更新',errors.length?'bad':'ok')
+    }catch(e){if(valid())note(tip,e.message,'bad')}
+  }
+  fill(source,sources,row.source,'请选择代码模块')
+  showProjects(row.project)
+  fill(branch,[],row.branch,'主分支')
+  fill(module,[],row.module,'请选择模块')
+  fill(folder,[],row.folder,'根目录')
+  filter.oninput=()=>showProjects(project.value)
+  card.onchange=e=>{if(e.target!==filter)changed()}
+  project.onchange=()=>{fill(branch,[],'','主分支');fill(module,[],'','请选择模块');fill(folder,[],'','根目录');load(0)}
+  branch.onchange=()=>{fill(module,[],'','请选择模块');fill(folder,[],'','根目录');load(1)}
+  module.onchange=()=>{fill(folder,[],'','根目录');load(2)}
+  const details=one('details')
+  const inputs=[...details.querySelectorAll('input')]
+  const targets=[project,branch,module,folder]
+  details.ontoggle=()=>{
+    if(details.open)inputs.forEach((input,i)=>input.value=targets[i].value)
+  }
+  one('.apply').onclick=()=>{
+    const ids=inputs.map(input=>input.value.trim())
+    if(!ids[0]||!ids[2]||ids.some(id=>id&&!/^[1-9][0-9]*$/.test(id))){
+      note(tip,'项目与模块必填，ID 应为正整数','bad');return
+    }
+    version++
+    showProjects(ids[0])
+    fill(branch,[],ids[1],'主分支')
+    fill(module,[],ids[2],'请选择模块')
+    fill(folder,[],ids[3],'根目录')
+    details.open=false;changed()
+    note(tip,'已应用手填 ID，尚未验证目标权限')
+  }
+  one('.refresh').onclick=()=>load(0)
+  one('.remove').onclick=()=>{cards.delete(card);card.remove();changed()}
+  cards.set(card,{snapshot,projects:()=>{showProjects(project.value);note(tip,'重新选择项目或刷新目标列表')},local:()=>fill(source,sources,source.value,'请选择代码模块')})
+  $('rows').append(card)
+}
+$('add').onclick=()=>{add();changed()}
+$('test').onclick=async()=>{
+  const token=$('token'), button=$('test')
+  button.disabled=token.disabled=true
+  note($('notice'),'正在验证并读取可访问项目…')
+  try{
+    if(token.value.trim()){
+      await call('token',{token:token.value.trim()})
+      token.value='';token.placeholder='已保存，输入新令牌可替换'
+    }
+    account++;projects=[]
+    for(const c of cards.values())c.projects()
+    projects=await call('user-projects')
+    for(const c of cards.values())c.projects()
+    note($('notice'),'令牌验证通过 · 可访问 '+projects.length+' 个项目，尚未验证上传权限','ok')
+  }catch(e){note($('notice'),e.message,'bad')}
+  finally{token.value='';button.disabled=token.disabled=false}
+}
+$('save').onclick=async()=>{
+  if($('rows').querySelector('details[open]')){
+    note($('status'),'请先应用手填 ID 或收起手动填写区域','bad');return
+  }
+  const start=revision
+  $('save').disabled=true
+  try{
+    await call('save',{rows:[...cards.values()].map(c=>c.snapshot())})
+    if(start===revision)note($('status'),'已保存到当前工作区','ok')
+  }catch(e){note($('status'),e.message,'bad')}
+  finally{$('save').disabled=false}
+}
+async function init(){
+  try{
+    const state=await call('init')
+    state.rows.filter(r=>r.source||r.project||r.module).forEach(add)
+    if(state.stored)$('token').placeholder='已保存，留空使用原令牌'
+    note($('notice'),state.stored?'令牌已保存，点击测试加载项目':'令牌仅保存在 OpenIDEA Secrets')
+    $('test').disabled=$('add').disabled=$('save').disabled=false
+  }catch(e){note($('notice'),e.message,'bad');return}
+  try{
+    const dirs=await call('local')
+    sources=dirs.map(id=>({name:id,id}))
+    for(const c of cards.values())c.local()
+    if(!dirs.length)note($('status'),'没有找到 pom.xml，请检查打开的项目','bad')
+  }catch(e){note($('status'),e.message,'bad')}
+}
+init()
+</script>
+</html>

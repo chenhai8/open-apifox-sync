@@ -1,4 +1,5 @@
 mod api;
+mod config;
 mod java;
 mod schema;
 #[cfg(test)]
@@ -14,7 +15,7 @@ struct SyncPlugin {
     cache: Cache,
 }
 
-#[derive(Deserialize,Debug)]
+#[derive(Deserialize,serde::Serialize,Debug)]
 struct Mapping {
     enabled: bool,
     source: String,
@@ -29,7 +30,7 @@ struct Mapping {
 fn destination(rows: &[Mapping], module: Option<&str>) -> Result<(u64,Value),Error> {
     let mut selected = rows.iter().filter(|m| m.enabled && module.is_none_or(|name|
         !m.source.trim().is_empty() && (name == m.source.trim() || name.rsplit('/').next()==Some(m.source.trim()))));
-    let row = selected.next().ok_or("请在 open-apifox-sync 设置中启用并配置当前模块")?;
+    let row = selected.next().ok_or("请右键选择 open-apifox-sync → 配置项目映射，启用当前代码模块")?;
     if module.is_some() && selected.next().is_some() { return Err("当前模块匹配多条配置，请保留一条".into()); }
     let id = |s: &str| s.trim().parse::<u64>().ok().filter(|n| *n>0).ok_or("目标 ID 必须是正整数");
     let mut opts = json!({"moduleId":id(&row.module)?});
@@ -38,7 +39,10 @@ fn destination(rows: &[Mapping], module: Option<&str>) -> Result<(u64,Value),Err
     Ok((id(&row.project)?,opts))
 }
 
-fn mappings() -> Result<Vec<Mapping>,Error> {
+fn mappings(root: &str) -> Result<Vec<Mapping>,Error> {
+    if let Some(saved) = host::storage::get(&config::key(root))? {
+        return serde_json::from_str(&saved).map_err(|_| Error::Invalid("项目映射数据损坏".into()));
+    }
     serde_json::from_str(&host::setting("mappings").unwrap_or_else(|| "[]".into()))
         .map_err(|_| Error::Invalid("请检查代码模块映射表".into()))
 }
@@ -72,13 +76,9 @@ fn request(project: u64, action: &str, body: Value) -> Result<Value, Error> {
 }
 
 fn test_token() -> Result<(),Error> {
-    let (project,opts) = destination(&mappings()?,None)?;
-    let mut body = json!({"scope":{"type":"SELECTED_TAGS","selectedTags":["__open_apifox_sync_probe__"]},
-        "oasVersion":"3.0","exportFormat":"JSON","moduleId":opts["moduleId"]});
-    if let Some(id) = opts.get("targetBranchId") { body["branchId"] = id.clone(); }
-    let result = request(project,"export",body)?;
-    if !result["openapi"].is_string() { return Err("未收到 OpenAPI 文档，无法确认读取权限".into()); }
-    host::notify(NotificationLevel::Info,"open-apifox-sync","令牌及目标模块读取测试成功，未验证写入权限");
+    let projects = config::list("user-projects",&Value::Null)?;
+    host::notify(NotificationLevel::Info,"open-apifox-sync",
+        &format!("令牌验证通过，可读取 {} 个项目。写入权限未验证",projects.len()));
     Ok(())
 }
 
@@ -116,6 +116,10 @@ fn preview(doc: &Value) -> Result<(), Error> {
 
 impl Plugin for SyncPlugin {
     fn run_command(&mut self, id: &str, ctx: &Invocation, _: Option<&str>) -> Result<Option<String>, Error> {
+        if id == "configure" {
+            config::open(ctx)?;
+            return Ok(None);
+        }
         if id == "test" {
             let _task = host::begin_task("验证 Apifox 读取权限",false);
             test_token()?;
@@ -148,7 +152,7 @@ impl Plugin for SyncPlugin {
             preview(&doc)?;
             return Ok(None);
         }
-        let (project,opts) = destination(&mappings()?,Some(relative))?;
+        let (project,opts) = destination(&mappings(&base)?,Some(relative))?;
         let strategy = host::setting_string("strategy").unwrap_or_else(|| "KEEP_EXISTING".into());
         let summary = format!("来源 {relative}\n项目 {project}\n目标 {opts}\n未填分支为主分支，未填目录为根目录\n接口及模型策略 {strategy}\n将发送 OpenAPI 文档和注释，共 {} 个接口\n{}",
             routes.len(),routes.join("\n"));
@@ -160,4 +164,4 @@ impl Plugin for SyncPlugin {
     }
 }
 
-register_plugin!(SyncPlugin);
+register_plugin!(SyncPlugin, views);

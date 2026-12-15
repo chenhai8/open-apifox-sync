@@ -6,14 +6,25 @@
 
 1. 将本目录内容放到仓库根目录，确保包含隐藏的 `.github/workflows/build.yml` 和 `.gitignore`。不要上传本地的 `.sdk-ref`，其中只有 SDK 参考资料和语法检查工具。
 2. 推送后在 Actions 打开 Build open-apifox-sync，或在默认分支手动 Run workflow。工作流运行单元测试、编译 wasm32-wasip2，再用同版本官方 CLI 检查插件包。构建无需 Apifox 令牌。
-3. 成功后下载 Artifacts 下的 **open-apifox-sync**。下载的 ZIP 根目录应包含 plugin.toml、settings.json、dist/plugin.wasm。另一个 build-lock 只含首次解析的 Cargo.lock，需要固定后续构建依赖时可将它提交到根目录。
-4. 在 Settings → Plugins → 齿轮菜单 → Install Plugin from Package File… 选择该 ZIP。也可以解压后用 Install Plugin from Disk… 选择含 plugin.toml 的文件夹。检查未签名本地包的权限后启用。
+3. 成功后下载 Artifacts 下的 **open-apifox-sync**。解压 GitHub 下载的 ZIP，取出 open-apifox-sync-0.2.0.oiplugin。另一个 build-lock 只含首次解析的 Cargo.lock，需要固定后续构建依赖时可将它提交到根目录。
+4. 在 Settings → Plugins → 齿轮菜单 → Install Plugin from Package File… 选择解压得到的 .oiplugin 文件。检查未签名本地包的权限后启用。
 
 ## 先预览，再配置
 
 在 src/main/java 下打开一个 Controller，光标放在方法体、声明或 Javadoc 内，右键 **open-apifox-sync → 预览当前接口**。只读 JSON 页签中检查 paths 和 components.schemas。预览整类时检查所有路由。当前编辑器未保存的内容也会参与生成。
 
-在 Settings → Plugins 中找到插件的 Secrets，填写 Apifox API 访问令牌。令牌由宿主保存并替换请求头占位符。请勿写入映射表、GitHub Secrets、源码或日志。只连接公网 api.apifox.com。
+## 配置项目映射
+
+在 Java 编辑器右键选择 open-apifox-sync → 配置项目映射，或在工具菜单选择配置项目映射。新版需要授予 storage 权限，映射按打开的工作区保存。
+
+1. 在页首输入令牌并点击「保存并测试」。已有令牌可以留空。输入新令牌会先替换 Secrets 中的旧值，再请求当前用户的项目列表。验证不需要映射，不会导入或导出文档。
+2. 添加映射，选择含 pom.xml 的模块目录。搜索框按团队名、项目名称或 ID 过滤已加载的项目。选择目标项目后选择分支、模块和目录。编辑已有映射可点「刷新目标列表」。列表不可用时展开「手动填写目标 ID」，填好后点击「应用到当前行」。
+3. 点击「保存当前项目映射」。首次保存前兼容旧设置表，保存后以配置页为准。覆盖策略仍在原生设置中。切换账号后请重新核对映射。
+4. 列表接口采用 Apifox CLI 2.2.12 的请求方式，依赖服务端兼容性。列表读取成功不代表拥有上传权限。配置页不会自动上传任何接口。
+
+也可以在 Settings → Plugins 中找到插件的 Secrets，填写 Apifox API 访问令牌。令牌由宿主保存并替换请求头占位符。请勿写入映射表、GitHub Secrets、源码或日志。只连接公网 api.apifox.com。
+
+### 旧版手动配置（仅在未保存新版映射时生效）
 
 在 Settings 搜索 open-apifox-sync → 上传到 Apifox，优先切换到 This project，按行填写映射。下表为虚构示例，ID 需替换为 Apifox 中的实际数字 ID。
 
@@ -22,8 +33,8 @@
 | 是 | produce/produce-biz | 123456 | 留空 | 789012 | 留空 |
 
 - 代码模块填相对于打开项目的 Maven 模块目录，使用正斜杠。也可只填末级目录名 produce-biz。直接打开单模块时填该文件夹名称。无需输入 src/main/java。匹配多条会停止。
-- 分支空白表示主分支，目录空白表示根目录。请实际留空，不输入“留空”。数据模型使用默认模型目录。项目和模块必填，暂不自动拉取列表。
-- 测试按钮对第一条启用的映射调用只读导出接口，以专用标签限制范围。成功仅说明可读取，无法验证写权限或目录，导出权限不足也可能导致测试失败。
+- 分支空白表示主分支，目录空白表示根目录。请实际留空，不输入“留空”。数据模型使用默认模型目录。项目和模块必填。
+- 测试按钮会独立读取可访问项目数量，和映射启用状态无关。
 - 右键上传会重新生成，并先列出路由、项目、目标 ID 和策略。取消不发送。首次建议选择测试模块，先核对预览，再确认上传。上传包含路径、类型、字段名及文档注释，注意清理敏感信息。
 - KEEP_EXISTING 保留匹配项，适合只新增。AUTO_MERGE 合并，OVERWRITE_EXISTING 覆盖。选择同时作用于接口和数据模型，可能影响共享模型。不移动已有接口，不删除未匹配资源。网络状态不明时先查看远端，插件不自动重发。
 

@@ -1,0 +1,150 @@
+use crate::{Mapping, SyncPlugin, destination, mappings};
+use openidea_plugin::{Error, HttpRequest, Invocation, Project, host};
+use openidea_plugin::views::{View, ViewEvent, Viewport, Views, WebTab};
+use serde_json::{Value, json};
+
+const TAB: &str = "mapping";
+
+pub fn open(ctx: &Invocation) -> Result<(),Error> {
+    let project = ctx.project().ok_or("请在打开的项目中配置映射")?;
+    host::open_web_tab(&WebTab::new(TAB, key(&project.root()?.replace('\\',"/")), "Apifox · 项目映射"))
+}
+
+pub fn key(root: &str) -> String {
+    // Stable tab key without exposing the workspace path in UI messages
+    let hash = root.bytes().fold(14695981039346656037u64, |h,b| (h ^ u64::from(b)).wrapping_mul(1099511628211));
+    format!("mapping-{hash:016x}")
+}
+
+fn number(value: &Value) -> Result<u64,Error> {
+    value.as_u64().or_else(|| value.as_str()?.parse().ok())
+        .filter(|id| *id > 0).ok_or_else(|| Error::Invalid("缺少有效的 Apifox ID".into()))
+}
+
+fn query(resource: &str, data: &Value) -> Result<HttpRequest,Error> {
+    let mut path = String::from("https://api.apifox.com/api/v1/");
+    let mut headers = vec![
+        ("Authorization".to_string(),"Bearer {{secret:token}}".to_string()),
+        ("X-Apifox-Api-Version".into(),"2026-05-28".into()),
+        ("Accept".into(),"application/json".into()),
+    ];
+    let mut params = Vec::new();
+    match resource {
+        "user-projects" => path.push_str(resource),
+        "api-versions" | "sprint-branches" | "modules" | "api-folders" => {
+            let project = number(&data["project"])?;
+            headers.push(("X-Project-Id".into(),project.to_string()));
+            path.push_str(&format!("projects/{project}/{resource}"));
+            if matches!(resource,"modules"|"api-folders") && data["branch"] != "" && !data["branch"].is_null() {
+                let branch = number(&data["branch"])?;
+                headers.push(("X-Branch-Id".into(),branch.to_string()));
+                params.push(format!("branchId={branch}"));
+            }
+            if resource == "api-folders" { params.push(format!("moduleId={}",number(&data["module"])?)); }
+        }
+        _ => return Err("未知列表".into()),
+    }
+    if !params.is_empty() { path.push('?'); path.push_str(&params.join("&")); }
+    Ok(HttpRequest { method:"GET".into(), url:path, headers, body:None, timeout_ms:Some(15000) })
+}
+
+fn options(items: &[Value], output: &mut Vec<Value>, parent: &str, depth: usize) -> Result<(),Error> {
+    if depth > 32 { return Err("目录层级超限".into()); }
+    for item in items {
+        let id = number(&item["id"])?.to_string();
+        let title = item["name"].as_str().or_else(|| item["title"].as_str()).unwrap_or(&id);
+        let label = match item.pointer("/team/name").and_then(Value::as_str) {
+            Some(team) => format!("{team} / {title}"),
+            None => format!("{parent}{title}"),
+        };
+        output.push(json!({"id":id,"name":label}));
+        if let Some(children) = item["children"].as_array() {
+            options(children, output, &format!("{label} / "),depth+1)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn list(resource: &str, data: &Value) -> Result<Vec<Value>,Error> {
+    if !host::secret_is_set("token") { return Err("请先保存 API 访问令牌".into()); }
+    let response = host::fetch(&query(resource,data)?).map_err(|_| Error::Failed("连接失败，请检查网络及插件权限".into()))?;
+    match response.status {
+        401 => return Err("令牌无效或已过期".into()),
+        403 => return Err("当前账号无权读取此列表".into()),
+        429 => return Err("请求频率受限，请稍后再试".into()),
+        200..=299 => {}
+        code => return Err(format!("Apifox {resource} 请求失败，HTTP {code}").into()),
+    }
+    let body: Value = serde_json::from_slice(&response.body).map_err(|_| "Apifox 响应格式错误")?;
+    if body["success"] == false { return Err(format!("Apifox 拒绝读取 {resource}，请检查账号权限").into()); }
+    let rows = body["data"].as_array().ok_or_else(|| format!("{resource} 未返回列表"))?;
+    let mut result = Vec::new();
+    options(rows,&mut result,"",0)?;
+    Ok(result)
+}
+
+fn local_modules(project: &Project, root: &str) -> Result<Vec<String>,Error> {
+    let mut paths = Vec::new();
+    for file in project.find_files("**/pom.xml", 2048)? {
+        let path = file.replace('\\',"/");
+        let relative = path.strip_prefix(&format!("{root}/")).unwrap_or(&path);
+        if relative.split('/').any(|s| matches!(s,"target"|".git"|"node_modules")) { continue; }
+        if let Some(dir) = relative.strip_suffix("/pom.xml") { paths.push(dir.to_owned()); }
+    }
+    if project.read_file("pom.xml").is_ok() {
+        paths.push(root.rsplit('/').next().unwrap_or(root).to_string());
+    }
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+fn handle_message(ctx: &Invocation, tab: &str, msg: &Value) -> Result<Value,Error> {
+    let project = ctx.project().ok_or("请在项目中打开配置页")?;
+    let root = project.root()?.replace('\\',"/");
+    if key(&root) != tab { return Err("当前项目已切换，请重新打开映射页".into()); }
+    match msg["op"].as_str().unwrap_or_default() {
+        "init" => Ok(json!({"stored":host::secret_is_set("token"),"rows":mappings(&root)?})),
+        "local" => Ok(json!(local_modules(&project,&root)?)),
+        "token" => {
+            let token = msg["token"].as_str().unwrap_or_default().trim();
+            if token.is_empty() || token.len()>4096 || token.chars().any(char::is_whitespace) {
+                return Err("请只填写令牌本身".into());
+            }
+            host::secret_set("token",token).map_err(|_| "无法保存令牌，请检查 Secrets 权限")?;
+            Ok(Value::Null)
+        }
+        "save" => {
+            let rows: Vec<Mapping> = serde_json::from_value(msg["rows"].clone()).map_err(|_| "映射格式错误")?;
+            if rows.len()>1000 { return Err("映射数量超过上限".into()); }
+            for row in rows.iter().filter(|r| r.enabled) {
+                if row.source.trim().is_empty() || row.source.len()>1024 { return Err("请填写代码模块".into()); }
+                destination(&rows,Some(&row.source))?;
+            }
+            host::storage::set(tab,&json!(rows).to_string())?;
+            Ok(Value::Null)
+        }
+        resource => {
+            let _task = host::begin_task("读取 Apifox 列表",false);
+            Ok(json!(list(resource,msg)?))
+        }
+    }
+}
+
+impl Views for SyncPlugin {
+    fn render(&mut self, view: &str, _: Option<Viewport>, _: &Invocation) -> Result<View,Error> {
+        Err(Error::NotFound(view.to_string()))
+    }
+
+    fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(),Error> {
+        if view != TAB { return Ok(()); }
+        let Some(message) = event.tab_message() else { return Ok(()); };
+        let msg: Value = serde_json::from_str(&message.text).map_err(|_| "无效请求")?;
+        let id = msg["id"].as_u64().ok_or("缺少请求编号")?;
+        let reply = match handle_message(ctx,&message.key,&msg) {
+            Ok(data) => json!({"id":id,"data":data}),
+            Err(err) => json!({"id":id,"error":err.to_string()}),
+        };
+        host::post_tab_message(TAB,&message.key,&reply.to_string())
+    }
+}

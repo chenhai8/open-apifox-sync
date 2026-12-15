@@ -25,12 +25,16 @@ jobs:
           cargo build --locked --release --target wasm32-wasip2
           mkdir -p package/dist
           cp target/wasm32-wasip2/release/open_apifox_sync.wasm package/dist/plugin.wasm
-          cp plugin.toml settings.json package/
+          cp plugin.toml settings.json mapping.html package/
           openidea-plugin check package
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('plugin.toml','rb'))['version'])")
+          (cd package && zip -qr "../open-apifox-sync-$version.oiplugin.zip" .)
+          mv "open-apifox-sync-$version.oiplugin.zip" "open-apifox-sync-$version.oiplugin"
+          openidea-plugin check "open-apifox-sync-$version.oiplugin"
       - uses: actions/upload-artifact@v4
         with:
           name: open-apifox-sync
-          path: package/
+          path: "*.oiplugin"
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
