@@ -1,45 +1,5 @@
 {
   "properties": {
-    "mappings": {
-      "type": "array",
-      "title": "旧版映射 · 建议点击下方「打开项目映射配置」",
-      "description": "新版映射保存后本表不再生效。模块填写 Maven 目录名或相对路径。项目和模块填数字 ID，分支留空为主分支，目录留空为根目录。",
-      "items": {
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "type": "boolean",
-            "title": "启用",
-            "default": true
-          },
-          "source": {
-            "type": "string",
-            "title": "代码模块",
-            "default": ""
-          },
-          "project": {
-            "type": "string",
-            "title": "项目 ID",
-            "default": ""
-          },
-          "branch": {
-            "type": "string",
-            "title": "分支 ID",
-            "default": ""
-          },
-          "module": {
-            "type": "string",
-            "title": "模块 ID",
-            "default": ""
-          },
-          "folder": {
-            "type": "string",
-            "title": "接口目录 ID",
-            "default": ""
-          }
-        }
-      }
-    },
     "strategy": {
       "type": "string",
       "title": "已有接口与模型",

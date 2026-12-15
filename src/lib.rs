@@ -43,8 +43,7 @@ fn mappings(root: &str) -> Result<Vec<Mapping>,Error> {
     if let Some(saved) = host::storage::get(&config::key(root))? {
         return serde_json::from_str(&saved).map_err(|_| Error::Invalid("项目映射数据损坏".into()));
     }
-    serde_json::from_str(&host::setting("mappings").unwrap_or_else(|| "[]".into()))
-        .map_err(|_| Error::Invalid("请检查代码模块映射表".into()))
+    Ok(Vec::new())
 }
 
 fn request(project: u64, action: &str, body: Value) -> Result<Value, Error> {
@@ -76,10 +75,17 @@ fn request(project: u64, action: &str, body: Value) -> Result<Value, Error> {
 }
 
 fn test_token() -> Result<(),Error> {
-    let projects = config::list("user-projects",&Value::Null)?;
-    host::notify(NotificationLevel::Info,"open-apifox-sync",
-        &format!("令牌验证通过，可读取 {} 个项目。写入权限未验证",projects.len()));
-    Ok(())
+    let task = host::begin_task("正在测试 Apifox 令牌",false);
+    let result = config::list("user-projects",&Value::Null);
+    drop(task);
+    match result {
+        Ok(projects) => host::message(NotificationLevel::Info,"Apifox · 令牌验证通过",
+            &format!("可读取 {} 个项目。尚未验证上传权限",projects.len())),
+        Err(error) => {
+            host::message(NotificationLevel::Error,"Apifox · 令牌测试失败",&error.to_string())?;
+            Err(error)
+        }
+    }
 }
 
 fn payload(doc: &Value, mut opts: Value, strategy: &str) -> Result<Value,Error> {
@@ -117,11 +123,13 @@ fn preview(doc: &Value) -> Result<(), Error> {
 impl Plugin for SyncPlugin {
     fn run_command(&mut self, id: &str, ctx: &Invocation, _: Option<&str>) -> Result<Option<String>, Error> {
         if id == "configure" {
-            config::open(ctx)?;
+            if let Err(error) = config::open(ctx) {
+                host::message(NotificationLevel::Error,"Apifox · 无法打开项目映射",&error.to_string())?;
+                return Err(error);
+            }
             return Ok(None);
         }
         if id == "test" {
-            let _task = host::begin_task("验证 Apifox 读取权限",false);
             test_token()?;
             return Ok(None);
         }

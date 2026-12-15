@@ -1,17 +1,17 @@
 use crate::{Mapping, SyncPlugin, destination, mappings};
 use openidea_plugin::{Error, HttpRequest, Invocation, Project, host};
-use openidea_plugin::views::{View, ViewEvent, Viewport, Views, WebTab};
+use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use serde_json::{Value, json};
 
-const TAB: &str = "mapping";
+const DIALOG: &str = "mapping";
 
 pub fn open(ctx: &Invocation) -> Result<(),Error> {
-    let project = ctx.project().ok_or("请在打开的项目中配置映射")?;
-    host::open_web_tab(&WebTab::new(TAB, key(&project.root()?.replace('\\',"/")), "Apifox · 项目映射"))
+    ctx.project().ok_or("请打开项目后，从工具菜单选择「配置项目映射」")?;
+    host::reveal_view(DIALOG)
 }
 
 pub fn key(root: &str) -> String {
-    // Stable tab key without exposing the workspace path in UI messages
+    // Stable workspace key without exposing the workspace path in UI messages
     let hash = root.bytes().fold(14695981039346656037u64, |h,b| (h ^ u64::from(b)).wrapping_mul(1099511628211));
     format!("mapping-{hash:016x}")
 }
@@ -99,12 +99,15 @@ fn local_modules(project: &Project, root: &str) -> Result<Vec<String>,Error> {
     Ok(paths)
 }
 
-fn handle_message(ctx: &Invocation, tab: &str, msg: &Value) -> Result<Value,Error> {
+fn handle_message(ctx: &Invocation, msg: &Value) -> Result<Value,Error> {
     let project = ctx.project().ok_or("请在项目中打开配置页")?;
     let root = project.root()?.replace('\\',"/");
-    if key(&root) != tab { return Err("当前项目已切换，请重新打开映射页".into()); }
+    let workspace = key(&root);
+    if msg["op"] != "init" && msg["workspace"].as_str() != Some(workspace.as_str()) {
+        return Err("当前项目已切换，请重新打开映射页".into());
+    }
     match msg["op"].as_str().unwrap_or_default() {
-        "init" => Ok(json!({"stored":host::secret_is_set("token"),"rows":mappings(&root)?})),
+        "init" => Ok(json!({"workspace":workspace,"stored":host::secret_is_set("token"),"rows":mappings(&root)?})),
         "local" => Ok(json!(local_modules(&project,&root)?)),
         "token" => {
             let token = msg["token"].as_str().unwrap_or_default().trim();
@@ -121,7 +124,7 @@ fn handle_message(ctx: &Invocation, tab: &str, msg: &Value) -> Result<Value,Erro
                 if row.source.trim().is_empty() || row.source.len()>1024 { return Err("请填写代码模块".into()); }
                 destination(&rows,Some(&row.source))?;
             }
-            host::storage::set(tab,&json!(rows).to_string())?;
+            host::storage::set(&workspace,&json!(rows).to_string())?;
             Ok(Value::Null)
         }
         resource => {
@@ -137,14 +140,14 @@ impl Views for SyncPlugin {
     }
 
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(),Error> {
-        if view != TAB { return Ok(()); }
-        let Some(message) = event.tab_message() else { return Ok(()); };
-        let msg: Value = serde_json::from_str(&message.text).map_err(|_| "无效请求")?;
+        if view != DIALOG { return Ok(()); }
+        let ViewEvent::Message(message) = event else { return Ok(()); };
+        let msg: Value = serde_json::from_str(&message).map_err(|_| "无效请求")?;
         let id = msg["id"].as_u64().ok_or("缺少请求编号")?;
-        let reply = match handle_message(ctx,&message.key,&msg) {
+        let reply = match handle_message(ctx,&msg) {
             Ok(data) => json!({"id":id,"data":data}),
             Err(err) => json!({"id":id,"error":err.to_string()}),
         };
-        host::post_tab_message(TAB,&message.key,&reply.to_string())
+        host::post_view_message(DIALOG,&reply.to_string())
     }
 }

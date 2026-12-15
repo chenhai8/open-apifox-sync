@@ -99,7 +99,7 @@ fn ambiguous_or_missing_destination_stops_upload() {
 #[test]
 fn upload_requires_confirmation_and_uses_selected_module() {
     let mock = MockHost::install().with_capabilities(&["project.read","editor.read","storage","secrets","net:api.apifox.com"]);
-    mock.set_setting("mappings",ROW);
+    host::storage::set(&config::key("/project"),ROW).unwrap();
     mock.set_secret("token","dummy");
     mock.open_editor("/project/biz/src/main/java/C.java","java",
         r#"@RestController class C { @GetMapping("/a") String a(){} @PostMapping("/b") void b(){} }"#,
@@ -131,6 +131,7 @@ fn upload_requires_confirmation_and_uses_selected_module() {
 fn token_test_needs_no_mapping_and_never_exports() {
     let mock = MockHost::install().with_capabilities(&["secrets","net:api.apifox.com"]);
     assert!(test_token().is_err());
+    assert_eq!(mock.message_calls()[0].level, NotificationLevel::Error);
     assert!(mock.requests().is_empty());
     mock.set_secret("token","dummy");
     mock.on_fetch(|r| {
@@ -140,6 +141,8 @@ fn token_test_needs_no_mapping_and_never_exports() {
         Ok(HttpResponse {status:200,headers:vec![],body:br#"{"success":true,"data":[]}"#.to_vec()})
     });
     test_token().unwrap();
+    assert_eq!(mock.message_calls()[1].level, NotificationLevel::Info);
+    assert!(mock.message_calls()[1].body.contains("0 个项目"));
     assert_eq!(mock.requests().len(),1);
 }
 
@@ -162,10 +165,32 @@ fn folder_list_includes_selected_branch_and_module() {
 #[test]
 fn mapping_storage_is_scoped_to_the_open_project() {
     let mock = MockHost::install().with_capabilities(&["storage","project.read"]);
-    mock.set_setting("mappings","[]");
+    mock.set_setting("mappings",ROW);
     host::storage::set(&config::key("/first"),ROW).unwrap();
     assert_eq!(mappings("/first").unwrap()[0].project,"15");
     assert!(mappings("/second").unwrap().is_empty());
+}
+
+#[test]
+fn settings_open_dialog_and_receive_project_mapping() {
+    use openidea_plugin::views::{Views,ViewEvent};
+
+    let mock = MockHost::install().with_capabilities(&["project.read","storage","secrets"]);
+    let workspace = config::key("/project");
+    host::storage::set(&workspace,ROW).unwrap();
+    let mut plugin = SyncPlugin::default();
+    plugin.run_command("configure",&mock.invocation(),None).unwrap();
+    assert_eq!(mock.revealed_views(),vec!["mapping"]);
+    let init = json!({"op":"init","id":1});
+    plugin.handle("mapping",ViewEvent::Message(init.to_string()),&mock.invocation()).unwrap();
+    let messages = mock.view_messages();
+    let reply: Value = serde_json::from_str(&messages[0].1).unwrap();
+    assert_eq!(reply["data"]["workspace"],workspace);
+    assert_eq!(reply["data"]["rows"][0]["module"],"23");
+    let stale = json!({"op":"save","workspace":"other","id":2,"rows":[]});
+    plugin.handle("mapping",ViewEvent::Message(stale.to_string()),&mock.invocation()).unwrap();
+    assert!(mock.view_messages()[1].1.contains("当前项目已切换"));
+    assert_eq!(mappings("/project").unwrap().len(),1);
 }
 
 #[test]

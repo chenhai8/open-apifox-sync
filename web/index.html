@@ -60,7 +60,7 @@ footer{position:sticky;bottom:0;padding:14px 0;background:var(--bg);border-top:1
 <script>
 const $=id=>document.getElementById(id)
 const pending=new Map(), cards=new Map()
-let seq=0, projects=[], sources=[], revision=0, account=0
+let workspace, seq=0, projects=[], sources=[], revision=0, account=0
 function note(el,text,tone=''){el.textContent=text; el.dataset.tone=tone}
 function changed(){revision++;note($('status'),'映射有未保存的更改')}
 function call(op,args={}){
@@ -68,7 +68,7 @@ function call(op,args={}){
     const id=++seq
     const timer=setTimeout(()=>{pending.delete(id);reject(Error('请求超时，请检查连接或重新打开映射页'))},30000)
     pending.set(id,{resolve,reject,timer})
-    openidea.postMessage(JSON.stringify({id,op,...args}))
+    openidea.postMessage(JSON.stringify({id,op,workspace,...args}))
   })
 }
 openidea.onMessage(raw=>{
@@ -196,6 +196,7 @@ $('save').onclick=async()=>{
 async function init(){
   try{
     const state=await call('init')
+    workspace=state.workspace
     state.rows.filter(r=>r.source||r.project||r.module).forEach(add)
     if(state.stored)$('token').placeholder='已保存，留空使用原令牌'
     note($('notice'),state.stored?'令牌已保存，点击测试加载项目':'令牌仅保存在 OpenIDEA Secrets')
