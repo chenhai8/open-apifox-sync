@@ -1,6 +1,6 @@
 id = "open-apifox-sync"
 name = "open-apifox-sync"
-version = "0.2.1"
+version = "0.2.2"
 description = "从当前 Java 方法或 Controller 预览并同步 Spring 接口到 Apifox"
 authors = ["open-apifox-sync contributors"]
 categories = ["tools"]
@@ -19,7 +19,7 @@ height = 700
 
 [[contributes.commands]]
 id = "configure"
-title = "配置项目映射"
+title = "Apifox · 配置项目映射"
 category = "open-apifox-sync"
 
 [[contributes.menus]]
@@ -44,17 +44,14 @@ id = "sync"
 title = "上传到 Apifox"
 schema = "settings.json"
 
-[[contributes.settings.pages.actions]]
-title = "打开项目映射配置"
-command = "configure"
-
-[[contributes.settings.pages.actions]]
-title = "测试已保存的令牌"
-command = "test"
-
 [[contributes.commands]]
 id = "test"
-title = "Apifox · 测试令牌"
+title = "Apifox · 测试已保存的令牌"
+category = "open-apifox-sync"
+
+[[contributes.menus]]
+menu = "tools"
+command = "test"
 
 [[contributes.commands]]
 id = "preview"

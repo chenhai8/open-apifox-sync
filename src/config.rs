@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 const DIALOG: &str = "mapping";
 
 pub fn open(ctx: &Invocation) -> Result<(),Error> {
-    ctx.project().ok_or("请打开项目后，从工具菜单选择「配置项目映射」")?;
+    ctx.project().ok_or("请打开项目后，从工具菜单选择「Apifox · 配置项目映射」")?;
     host::reveal_view(DIALOG)
 }
 

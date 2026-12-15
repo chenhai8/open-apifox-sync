@@ -18,6 +18,8 @@ button{cursor:pointer;font-weight:500}button:hover{border-color:var(--accent)}:f
 button.primary{background:#315ed1;color:white;border-color:transparent}button:disabled{opacity:.55;cursor:wait}
 summary{cursor:pointer;color:var(--accent)}details{margin:12px 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:12px;margin:12px 0}
+#notice{padding:10px 12px;border-radius:6px;background:var(--bg);border-left:3px solid currentColor}
+#notice[data-tone=busy]{color:var(--accent)}
 #auth{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:12px 0}#auth input{flex:1 1 230px}
 footer{position:sticky;bottom:0;padding:14px 0;background:var(--bg);border-top:1px solid var(--line)}
 [data-tone=ok]{color:var(--ok)}[data-tone=bad],.remove{color:var(--bad)}
@@ -167,7 +169,8 @@ $('add').onclick=()=>{add();changed()}
 $('test').onclick=async()=>{
   const token=$('token'), button=$('test')
   button.disabled=token.disabled=true
-  note($('notice'),'正在验证并读取可访问项目…')
+  button.textContent='验证中…'
+  note($('notice'),'正在验证并读取可访问项目…','busy')
   try{
     if(token.value.trim()){
       await call('token',{token:token.value.trim()})
@@ -178,8 +181,12 @@ $('test').onclick=async()=>{
     projects=await call('user-projects')
     for(const c of cards.values())c.projects()
     note($('notice'),'令牌验证通过 · 可访问 '+projects.length+' 个项目，尚未验证上传权限','ok')
-  }catch(e){note($('notice'),e.message,'bad')}
-  finally{token.value='';button.disabled=token.disabled=false}
+  }catch(e){note($('notice'),'令牌测试失败 · '+e.message,'bad')}
+  finally{
+    token.value=''
+    button.textContent='再次测试'
+    button.disabled=token.disabled=false
+  }
 }
 $('save').onclick=async()=>{
   if($('rows').querySelector('details[open]')){

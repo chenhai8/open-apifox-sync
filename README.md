@@ -6,7 +6,7 @@
 
 1. 将本目录内容放到仓库根目录，确保包含隐藏的 `.github/workflows/build.yml` 和 `.gitignore`。不要上传本地的 `.sdk-ref`，其中只有 SDK 参考资料和语法检查工具。
 2. 推送后在 Actions 打开 Build open-apifox-sync，或在默认分支手动 Run workflow。工作流运行单元测试、编译 wasm32-wasip2，再用同版本官方 CLI 检查插件包。构建无需 Apifox 令牌。
-3. 成功后下载 Artifacts 下的 **open-apifox-sync**。解压 GitHub 下载的 ZIP，取出 open-apifox-sync-0.2.1.oiplugin。另一个 build-lock 只含首次解析的 Cargo.lock，需要固定后续构建依赖时可将它提交到根目录。
+3. 成功后下载 Artifacts 下的 **open-apifox-sync**。解压 GitHub 下载的 ZIP，取出 open-apifox-sync-0.2.2.oiplugin。另一个 build-lock 只含首次解析的 Cargo.lock，需要固定后续构建依赖时可将它提交到根目录。
 4. 在 Settings → Plugins → 齿轮菜单 → Install Plugin from Package File… 选择解压得到的 .oiplugin 文件。检查未签名本地包的权限后启用。
 
 ## 先预览，再配置
@@ -15,7 +15,7 @@
 
 ## 配置项目映射
 
-在 Java 编辑器右键选择 open-apifox-sync → 配置项目映射，或在工具菜单选择配置项目映射。新版需要授予 storage 权限，映射按打开的工作区保存。
+关闭原生设置窗口后，在主窗口选择「工具 → Apifox · 配置项目映射」，也可在 Java 编辑器右键菜单 open-apifox-sync 中打开。验证进度和结果直接显示在令牌输入框下方。只测试已有令牌时可用「工具 → Apifox · 测试已保存的令牌」。新版需要授予 storage 权限，映射按打开的工作区保存。
 
 1. 在页首输入令牌并点击「保存并测试」。已有令牌可以留空。输入新令牌会先替换 Secrets 中的旧值，再请求当前用户的项目列表。验证不需要映射，不会导入或导出文档。
 2. 添加映射，选择含 pom.xml 的模块目录。搜索框按团队名、项目名称或 ID 过滤已加载的项目。选择目标项目后选择分支、模块和目录。编辑已有映射可点「刷新目标列表」。列表不可用时展开「手动填写目标 ID」，填好后点击「应用到当前行」。

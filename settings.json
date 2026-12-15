@@ -9,7 +9,7 @@
         "OVERWRITE_EXISTING"
       ],
       "default": "KEEP_EXISTING",
-      "description": "默认保留已有内容。AUTO_MERGE 自动合并，OVERWRITE_EXISTING 覆盖匹配的接口及模型。"
+      "description": "请关闭设置，在主窗口「工具 → Apifox · 配置项目映射」中测试令牌和选择项目。默认保留已有内容。AUTO_MERGE 自动合并，OVERWRITE_EXISTING 覆盖匹配的接口及模型。"
     }
   }
 }

@@ -30,7 +30,7 @@ struct Mapping {
 fn destination(rows: &[Mapping], module: Option<&str>) -> Result<(u64,Value),Error> {
     let mut selected = rows.iter().filter(|m| m.enabled && module.is_none_or(|name|
         !m.source.trim().is_empty() && (name == m.source.trim() || name.rsplit('/').next()==Some(m.source.trim()))));
-    let row = selected.next().ok_or("请右键选择 open-apifox-sync → 配置项目映射，启用当前代码模块")?;
+    let row = selected.next().ok_or("请右键选择 open-apifox-sync → Apifox · 配置项目映射，启用当前代码模块")?;
     if module.is_some() && selected.next().is_some() { return Err("当前模块匹配多条配置，请保留一条".into()); }
     let id = |s: &str| s.trim().parse::<u64>().ok().filter(|n| *n>0).ok_or("目标 ID 必须是正整数");
     let mut opts = json!({"moduleId":id(&row.module)?});
