@@ -153,10 +153,11 @@ fn folder_list_includes_selected_branch_and_module() {
     mock.on_fetch(|r| {
         assert!(r.url.ends_with("/projects/15/api-folders?branchId=3&moduleId=23"));
         assert!(r.headers.iter().any(|(k,v)| k=="X-Branch-Id" && v=="3"));
-        let data = json!({"success":true,"data":[{"id":7,"name":"Orders","children":[{"id":"8","name":"Read"}]}]});
+        let data = json!({"success":true,"data":[{"id":0,"children":[{"id":7,"name":"Orders","children":[{"id":"8","name":"Read"}]}]},{"id":-1}]});
         Ok(HttpResponse {status:200,headers:vec![],body:data.to_string().into_bytes()})
     });
     let rows = config::list("api-folders",&json!({"project":"15","module":"23","branch":"3"})).unwrap();
+    assert_eq!(rows.len(),2);
     assert_eq!(rows[1],json!({"id":"8","name":"Orders / Read"}));
     assert!(config::list("modules",&json!({"project":"15/other"})).is_err());
     assert_eq!(mock.requests().len(),1);
@@ -167,8 +168,8 @@ fn mapping_storage_is_scoped_to_the_open_project() {
     let mock = MockHost::install().with_capabilities(&["storage","project.read"]);
     mock.set_setting("mappings",ROW);
     host::storage::set(&config::key("/first"),ROW).unwrap();
-    assert_eq!(mappings("/first").unwrap()[0].project,"15");
-    assert!(mappings("/second").unwrap().is_empty());
+    assert_eq!(project_settings("/first").unwrap().rows[0].project,"15");
+    assert!(project_settings("/second").unwrap().rows.is_empty());
 }
 
 #[test]
@@ -190,7 +191,46 @@ fn settings_open_dialog_and_receive_project_mapping() {
     let stale = json!({"op":"save","workspace":"other","id":2,"rows":[]});
     plugin.handle("mapping",ViewEvent::Message(stale.to_string()),&mock.invocation()).unwrap();
     assert!(mock.view_messages()[1].1.contains("当前项目已切换"));
-    assert_eq!(mappings("/project").unwrap().len(),1);
+    assert_eq!(project_settings("/project").unwrap().rows.len(),1);
+}
+
+#[test]
+fn module_list_uses_controller_paths_without_feign_or_tests() {
+    use openidea_plugin::views::{Views,ViewEvent};
+
+    let mock = MockHost::install().with_capabilities(&["project.read"]);
+    for path in ["biz/src/main/java/AController.java","biz/src/main/java/BController.java",
+        "common/pom.xml","client/src/main/java/feign/CController.java","demo/src/test/java/DController.java"] {
+        mock.add_file(path,"");
+    }
+    let msg = json!({"op":"local","workspace":config::key("/project"),"id":1});
+    SyncPlugin::default().handle("mapping",ViewEvent::Message(msg.to_string()),&mock.invocation()).unwrap();
+    let reply: Value = serde_json::from_str(&mock.view_messages()[0].1).unwrap();
+    assert_eq!(reply["data"],json!(["biz"]));
+}
+
+#[test]
+fn upload_only_current_method_with_workspace_strategy() {
+    let mock = MockHost::install().with_capabilities(&["project.read","editor.read","storage","secrets","net:api.apifox.com"]);
+    let rows: Value = serde_json::from_str(ROW).unwrap();
+    let settings = json!({"rows":rows,"strategy":"AUTO_MERGE"});
+    host::storage::set(&config::key("/project"),&settings.to_string()).unwrap();
+    mock.set_secret("token","dummy");
+    mock.open_editor("/project/biz/src/main/java/C.java","java",
+        r#"@RestController class C { @GetMapping("/a") String a(){} @PostMapping("/b") MissingDto b(){} }"#,
+        &[(0,30,0,30)]);
+    mock.on_fetch(|r| {
+        let body: Value = serde_json::from_slice(r.body.as_ref().unwrap()).unwrap();
+        let doc: Value = serde_json::from_str(body["input"].as_str().unwrap()).unwrap();
+        assert_eq!(doc["paths"].as_object().unwrap().len(),1);
+        assert!(doc["paths"]["/a"]["get"].is_object());
+        assert_eq!(body["options"]["endpointOverwriteBehavior"],"AUTO_MERGE");
+        assert_eq!(body["options"]["deleteUnmatchedResources"],false);
+        Ok(HttpResponse {status:200,headers:vec![],body:br#"{"data":{"counters":{"endpointCreated":0,"endpointUpdated":1,"endpointIgnored":0,"endpointFailed":0}}}"#.to_vec()})
+    });
+    mock.answer_next_prompt(Some(&["ok"]));
+    SyncPlugin::default().run_command("upload",&mock.invocation(),None).unwrap();
+    assert_eq!(mock.requests().len(),1);
 }
 
 #[test]

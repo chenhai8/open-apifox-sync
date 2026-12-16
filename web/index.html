@@ -24,6 +24,11 @@ summary{cursor:pointer;color:var(--accent)}details{margin:12px 0}
 footer{position:sticky;bottom:0;padding:14px 0;background:var(--bg);border-top:1px solid var(--line)}
 [data-tone=ok]{color:var(--ok)}[data-tone=bad],.remove{color:var(--bad)}
 #empty{padding:24px 0;text-align:center}#rows:not(:empty)+#empty{display:none}
+.picker{position:relative;font-size:13px;color:var(--soft)}
+.picker [hidden]{display:none!important}
+.choices{position:absolute;z-index:4;top:100%;left:0;right:0;max-height:210px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px #0003;padding:4px}
+.choices [role=option]{padding:7px 9px;border-radius:5px;color:var(--text);cursor:pointer;overflow-wrap:anywhere}
+.choices [aria-selected=true],.choices [role=option]:hover{background:var(--panel);color:var(--accent)}
 </style>
 <main>
 <small>open-apifox-sync　/　当前工作区</small>
@@ -32,6 +37,16 @@ footer{position:sticky;bottom:0;padding:14px 0;background:var(--bg);border-top:1
 <header><h2>API 访问令牌</h2><small>api.apifox.com</small></header>
 <div id="auth"><input type="password" autocomplete="off" aria-label="访问令牌" id="token" placeholder="粘贴令牌，保存在 OpenIDEA Secrets"><button class="primary" id="test" disabled>保存并测试</button></div>
 <p id="notice" role="status">正在读取配置…</p>
+</section>
+<section>
+<label>已有接口与模型的处理方式
+<select id="strategy" disabled>
+<option value="">沿用 IDE 设置</option>
+<option value="KEEP_EXISTING">保留已有内容 · 只新增</option>
+<option value="AUTO_MERGE">自动合并匹配的接口和模型</option>
+<option value="OVERWRITE_EXISTING">覆盖匹配的接口和模型</option>
+</select></label>
+<p>仅在右键确认上传时生效。共享模型的改动可能影响引用它的其他接口。</p>
 </section>
 <header><h2>模块映射</h2><button id="add" disabled>＋ 添加映射</button></header>
 <p>选择代码模块和目标项目。分支默认主分支，目录默认根目录。</p>
@@ -43,8 +58,8 @@ footer{position:sticky;bottom:0;padding:14px 0;background:var(--bg);border-top:1
 <div class="bar"><label><input type="checkbox" class="enabled"> 启用映射</label><button class="remove">移除</button></div>
 <div class="grid">
 <label>代码模块<select class="source"></select></label>
-<label>搜索项目<input type="search" placeholder="名称、团队或 ID"></label>
-<label>Apifox 项目<select class="project"></select></label>
+<div class="picker"><label>Apifox 项目<input role="combobox" type="search" autocomplete="off" aria-autocomplete="list" aria-expanded="false" placeholder="选择或搜索名称、团队、ID"></label>
+<select class="project" hidden></select><div class="choices" role="listbox" hidden></div></div>
 </div>
 <div class="grid">
 <label>分支 / 版本<select class="branch"></select></label>
@@ -62,7 +77,7 @@ footer{position:sticky;bottom:0;padding:14px 0;background:var(--bg);border-top:1
 <script>
 const $=id=>document.getElementById(id)
 const pending=new Map(), cards=new Map()
-let workspace, seq=0, projects=[], sources=[], revision=0, account=0
+let pickerId=0, workspace, seq=0, projects=[], sources=[], revision=0, account=0
 function note(el,text,tone=''){el.textContent=text; el.dataset.tone=tone}
 function changed(){revision++;note($('status'),'映射有未保存的更改')}
 function call(op,args={}){
@@ -95,9 +110,62 @@ function add(row={}){
   const filter=one('[type=search]'), enabled=one('.enabled'), tip=one('p')
   enabled.checked=row.enabled??true
   let version=0
+  const choices=one('.choices')
+  choices.id='projects-'+(++pickerId)
+  filter.setAttribute('aria-controls',choices.id)
+  let cursor=-1
+  function closeChoices(){
+    choices.hidden=true
+    filter.setAttribute('aria-expanded','false')
+    filter.removeAttribute('aria-activedescendant')
+    filter.value=project.value?project.selectedOptions[0].textContent:''
+  }
   function showProjects(value){
-    const q=filter.value.trim().toLowerCase()
-    fill(project,projects.filter(p=>(p.name+' '+p.id).toLowerCase().includes(q)),value,'请选择项目')
+    fill(project,projects,value,'请选择项目')
+    closeChoices()
+  }
+  function choose(item){
+    const previous=project.value
+    project.value=item.dataset.id
+    closeChoices()
+    if(project.value!==previous)project.dispatchEvent(new Event('change',{bubbles:true}))
+  }
+  function searchProjects(query){
+    const q=query.trim().toLowerCase()
+    const matches=projects.filter(p=>(p.name+' '+p.id).toLowerCase().includes(q))
+    cursor=-1
+    filter.removeAttribute('aria-activedescendant')
+    choices.replaceChildren(...matches.map((p,i)=>{
+      const el=document.createElement('div')
+      el.setAttribute('role','option')
+      el.id=choices.id+'-'+i
+      el.dataset.id=p.id
+      el.textContent=p.name+' · '+p.id
+      return el
+    }))
+    if(!matches.length)choices.textContent=projects.length?'没有匹配项目':'请先测试令牌加载项目'
+    choices.hidden=false
+    filter.setAttribute('aria-expanded','true')
+  }
+  choices.onmousedown=e=>e.preventDefault()
+  choices.onclick=e=>{if(e.target.dataset.id)choose(e.target)}
+  filter.onfocus=()=>{filter.select();searchProjects('')}
+  filter.onclick=()=>{if(choices.hidden){filter.select();searchProjects('')}}
+  filter.onblur=closeChoices
+  filter.oninput=()=>searchProjects(filter.value)
+  filter.onkeydown=e=>{
+    if(e.key==='Escape'&&!choices.hidden){e.preventDefault();e.stopPropagation();closeChoices();return}
+    if(!['ArrowDown','ArrowUp','Enter'].includes(e.key))return
+    e.preventDefault()
+    if(choices.hidden)searchProjects('')
+    const items=choices.children
+    if(!items.length)return
+    if(e.key==='Enter'){choose(items[Math.max(cursor,0)]);return}
+    if(cursor>=0)items[cursor].setAttribute('aria-selected','false')
+    cursor=e.key==='ArrowDown'?(cursor+1)%items.length:(cursor<=0?items.length:cursor)-1
+    items[cursor].setAttribute('aria-selected','true')
+    filter.setAttribute('aria-activedescendant',items[cursor].id)
+    items[cursor].scrollIntoView({block:'nearest'})
   }
   function snapshot(){return {enabled:enabled.checked,source:source.value,project:project.value,branch:branch.value,module:module.value,folder:folder.value}}
   async function load(level){
@@ -131,12 +199,12 @@ function add(row={}){
       note(tip,errors.join(' · ')||'列表已更新',errors.length?'bad':'ok')
     }catch(e){if(valid())note(tip,e.message,'bad')}
   }
+  source.onfocus=loadSources
   fill(source,sources,row.source,'请选择代码模块')
   showProjects(row.project)
   fill(branch,[],row.branch,'主分支')
   fill(module,[],row.module,'请选择模块')
   fill(folder,[],row.folder,'根目录')
-  filter.oninput=()=>showProjects(project.value)
   card.onchange=e=>{if(e.target!==filter)changed()}
   project.onchange=()=>{fill(branch,[],'','主分支');fill(module,[],'','请选择模块');fill(folder,[],'','根目录');load(0)}
   branch.onchange=()=>{fill(module,[],'','请选择模块');fill(folder,[],'','根目录');load(1)}
@@ -165,7 +233,8 @@ function add(row={}){
   cards.set(card,{snapshot,projects:()=>{showProjects(project.value);note(tip,'重新选择项目或刷新目标列表')},local:()=>fill(source,sources,source.value,'请选择代码模块')})
   $('rows').append(card)
 }
-$('add').onclick=()=>{add();changed()}
+$('add').onclick=()=>{add();changed();loadSources()}
+$('strategy').onchange=changed
 $('test').onclick=async()=>{
   const token=$('token'), button=$('test')
   button.disabled=token.disabled=true
@@ -195,8 +264,8 @@ $('save').onclick=async()=>{
   const start=revision
   $('save').disabled=true
   try{
-    await call('save',{rows:[...cards.values()].map(c=>c.snapshot())})
-    if(start===revision)note($('status'),'已保存到当前工作区','ok')
+    await call('save',{strategy:$('strategy').value,rows:[...cards.values()].map(c=>c.snapshot())})
+    if(start===revision)note($('status'),'已保存。关闭窗口，在 Controller 方法内右键 → Apifox · 接口同步 → 上传当前接口到 Apifox','ok')
   }catch(e){note($('status'),e.message,'bad')}
   finally{$('save').disabled=false}
 }
@@ -204,17 +273,28 @@ async function init(){
   try{
     const state=await call('init')
     workspace=state.workspace
+    $('strategy').options[0].textContent='沿用 IDE 设置 · '+state.defaultStrategy
+    $('strategy').value=state.strategy||''
+    $('strategy').disabled=false
     state.rows.filter(r=>r.source||r.project||r.module).forEach(add)
     if(state.stored)$('token').placeholder='已保存，留空使用原令牌'
     note($('notice'),state.stored?'令牌已保存，点击测试加载项目':'令牌仅保存在 OpenIDEA Secrets')
     $('test').disabled=$('add').disabled=$('save').disabled=false
   }catch(e){note($('notice'),e.message,'bad');return}
+}
+let sourceState='idle'
+async function loadSources(){
+  if(sourceState!=='idle')return
+  sourceState='loading'
+  note($('status'),'正在查找代码模块…')
   try{
     const dirs=await call('local')
+    sourceState='ready'
+    note($('status'),'')
     sources=dirs.map(id=>({name:id,id}))
     for(const c of cards.values())c.local()
-    if(!dirs.length)note($('status'),'没有找到 pom.xml，请检查打开的项目','bad')
-  }catch(e){note($('status'),e.message,'bad')}
+    if(!dirs.length)note($('status'),'未找到 src/main/java 下的 *Controller.java，请检查当前项目','bad')
+  }catch(e){sourceState='idle';note($('status'),e.message,'bad')}
 }
 init()
 </script>

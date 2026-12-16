@@ -82,7 +82,7 @@ pub fn build(c: &Class, cursor: Option<usize>, models: &mut Models<'_>) -> Resul
     let mut paths = json!({});
     let mut list = Vec::new();
     for m in &c.methods {
-        if cursor.is_some_and(|pos| pos < m.range.0 || pos > m.range.1) { continue; }
+        if cursor.is_some_and(|pos| pos < m.range.0 || pos >= m.range.1) { continue; }
         let (verb, sub) = route(&m.attrs)?;
         let verb = if verb.is_empty() { default.as_str() } else { &verb };
         if !matches!(verb, "get"|"post"|"delete"|"put"|"patch"|"options"|"head"|"trace") {

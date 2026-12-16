@@ -1,6 +1,6 @@
 id = "open-apifox-sync"
 name = "open-apifox-sync"
-version = "0.2.2"
+version = "0.2.4"
 description = "从当前 Java 方法或 Controller 预览并同步 Spring 接口到 Apifox"
 authors = ["open-apifox-sync contributors"]
 categories = ["tools"]
@@ -25,7 +25,7 @@ category = "open-apifox-sync"
 [[contributes.menus]]
 menu = "editor.context"
 command = "configure"
-submenu = "open-apifox-sync"
+submenu = "Apifox · 接口同步"
 
 [[contributes.menus]]
 menu = "tools"
@@ -49,10 +49,6 @@ id = "test"
 title = "Apifox · 测试已保存的令牌"
 category = "open-apifox-sync"
 
-[[contributes.menus]]
-menu = "tools"
-command = "test"
-
 [[contributes.commands]]
 id = "preview"
 title = "预览当前接口"
@@ -61,8 +57,7 @@ category = "open-apifox-sync"
 [[contributes.menus]]
 menu = "editor.context"
 command = "preview"
-when = "editorLang == java"
-submenu = "open-apifox-sync"
+submenu = "Apifox · 接口同步"
 
 [[contributes.commands]]
 id = "preview-class"
@@ -72,27 +67,24 @@ category = "open-apifox-sync"
 [[contributes.menus]]
 menu = "editor.context"
 command = "preview-class"
-when = "editorLang == java"
-submenu = "open-apifox-sync"
+submenu = "Apifox · 接口同步"
 
 [[contributes.commands]]
 id = "upload"
-title = "上传当前接口…"
+title = "上传当前接口到 Apifox…"
 category = "open-apifox-sync"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "upload"
-when = "editorLang == java"
-submenu = "open-apifox-sync"
+submenu = "Apifox · 接口同步"
 
 [[contributes.commands]]
 id = "upload-class"
-title = "上传当前 Controller…"
+title = "上传当前 Controller 到 Apifox…"
 category = "open-apifox-sync"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "upload-class"
-when = "editorLang == java"
-submenu = "open-apifox-sync"
+submenu = "Apifox · 接口同步"

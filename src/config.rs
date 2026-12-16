@@ -1,4 +1,4 @@
-use crate::{Mapping, SyncPlugin, destination, mappings};
+use crate::{Mapping, SyncPlugin, destination, project_settings, ProjectSettings};
 use openidea_plugin::{Error, HttpRequest, Invocation, Project, host};
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use serde_json::{Value, json};
@@ -48,10 +48,20 @@ fn query(resource: &str, data: &Value) -> Result<HttpRequest,Error> {
     Ok(HttpRequest { method:"GET".into(), url:path, headers, body:None, timeout_ms:Some(15000) })
 }
 
-fn options(items: &[Value], output: &mut Vec<Value>, parent: &str, depth: usize) -> Result<(),Error> {
+fn options(resource: &str, items: &[Value], output: &mut Vec<Value>, parent: &str, depth: usize) -> Result<(),Error> {
     if depth > 32 { return Err("目录层级超限".into()); }
     for item in items {
-        let id = number(&item["id"])?.to_string();
+        // Virtual roots and group nodes are not selectable upload targets
+        let Ok(id) = number(&item["id"]) else {
+            if resource == "user-projects" {
+                return Err("项目列表返回了无效的项目 ID".into());
+            }
+            if let Some(children) = item["children"].as_array() {
+                options(resource,children,output,parent,depth+1)?;
+            }
+            continue;
+        };
+        let id = id.to_string();
         let title = item["name"].as_str().or_else(|| item["title"].as_str()).unwrap_or(&id);
         let label = match item.pointer("/team/name").and_then(Value::as_str) {
             Some(team) => format!("{team} / {title}"),
@@ -59,7 +69,7 @@ fn options(items: &[Value], output: &mut Vec<Value>, parent: &str, depth: usize)
         };
         output.push(json!({"id":id,"name":label}));
         if let Some(children) = item["children"].as_array() {
-            options(children, output, &format!("{label} / "),depth+1)?;
+            options(resource,children, output, &format!("{label} / "),depth+1)?;
         }
     }
     Ok(())
@@ -67,7 +77,8 @@ fn options(items: &[Value], output: &mut Vec<Value>, parent: &str, depth: usize)
 
 pub fn list(resource: &str, data: &Value) -> Result<Vec<Value>,Error> {
     if !host::secret_is_set("token") { return Err("请先保存 API 访问令牌".into()); }
-    let response = host::fetch(&query(resource,data)?).map_err(|_| Error::Failed("连接失败，请检查网络及插件权限".into()))?;
+    let request = query(resource,data).map_err(|_| format!("{resource} 请求参数无效，请重新选择项目、分支或模块"))?;
+    let response = host::fetch(&request).map_err(|_| Error::Failed("连接失败，请检查网络及插件权限".into()))?;
     match response.status {
         401 => return Err("令牌无效或已过期".into()),
         403 => return Err("当前账号无权读取此列表".into()),
@@ -79,20 +90,22 @@ pub fn list(resource: &str, data: &Value) -> Result<Vec<Value>,Error> {
     if body["success"] == false { return Err(format!("Apifox 拒绝读取 {resource}，请检查账号权限").into()); }
     let rows = body["data"].as_array().ok_or_else(|| format!("{resource} 未返回列表"))?;
     let mut result = Vec::new();
-    options(rows,&mut result,"",0)?;
+    options(resource,rows,&mut result,"",0)?;
     Ok(result)
 }
 
 fn local_modules(project: &Project, root: &str) -> Result<Vec<String>,Error> {
+    // Inspect file paths only, never parse the entire workspace on dialog open
     let mut paths = Vec::new();
-    for file in project.find_files("**/pom.xml", 2048)? {
+    for file in project.find_files("**/*Controller.java", 10000)? {
         let path = file.replace('\\',"/");
         let relative = path.strip_prefix(&format!("{root}/")).unwrap_or(&path);
-        if relative.split('/').any(|s| matches!(s,"target"|".git"|"node_modules")) { continue; }
-        if let Some(dir) = relative.strip_suffix("/pom.xml") { paths.push(dir.to_owned()); }
-    }
-    if project.read_file("pom.xml").is_ok() {
-        paths.push(root.rsplit('/').next().unwrap_or(root).to_string());
+        if relative.split('/').any(|s| s.eq_ignore_ascii_case("feign") || s == "target") { continue; }
+        if relative.starts_with("src/main/java/") {
+            paths.push(root.rsplit('/').next().unwrap_or(root).to_owned());
+        } else if let Some((dir,_)) = relative.rsplit_once("/src/main/java/") {
+            paths.push(dir.to_owned());
+        }
     }
     paths.sort();
     paths.dedup();
@@ -107,7 +120,12 @@ fn handle_message(ctx: &Invocation, msg: &Value) -> Result<Value,Error> {
         return Err("当前项目已切换，请重新打开映射页".into());
     }
     match msg["op"].as_str().unwrap_or_default() {
-        "init" => Ok(json!({"workspace":workspace,"stored":host::secret_is_set("token"),"rows":mappings(&root)?})),
+        "init" => {
+            let settings = project_settings(&root)?;
+            Ok(json!({"workspace":workspace,"stored":host::secret_is_set("token"),
+                "rows":settings.rows,"strategy":settings.strategy,
+                "defaultStrategy":host::setting_string("strategy").unwrap_or_else(|| "KEEP_EXISTING".into())}))
+        }
         "local" => Ok(json!(local_modules(&project,&root)?)),
         "token" => {
             let token = msg["token"].as_str().unwrap_or_default().trim();
@@ -124,7 +142,12 @@ fn handle_message(ctx: &Invocation, msg: &Value) -> Result<Value,Error> {
                 if row.source.trim().is_empty() || row.source.len()>1024 { return Err("请填写代码模块".into()); }
                 destination(&rows,Some(&row.source))?;
             }
-            host::storage::set(&workspace,&json!(rows).to_string())?;
+            let strategy = msg["strategy"].as_str().unwrap_or_default();
+            if !matches!(strategy,""|"KEEP_EXISTING"|"AUTO_MERGE"|"OVERWRITE_EXISTING") {
+                return Err("未知覆盖策略".into());
+            }
+            let settings = ProjectSettings { rows, strategy:strategy.to_owned() };
+            host::storage::set(&workspace,&json!(settings).to_string())?;
             Ok(Value::Null)
         }
         resource => {

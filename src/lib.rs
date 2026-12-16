@@ -30,7 +30,7 @@ struct Mapping {
 fn destination(rows: &[Mapping], module: Option<&str>) -> Result<(u64,Value),Error> {
     let mut selected = rows.iter().filter(|m| m.enabled && module.is_none_or(|name|
         !m.source.trim().is_empty() && (name == m.source.trim() || name.rsplit('/').next()==Some(m.source.trim()))));
-    let row = selected.next().ok_or("请右键选择 open-apifox-sync → Apifox · 配置项目映射，启用当前代码模块")?;
+    let row = selected.next().ok_or("请右键选择 Apifox · 接口同步 → Apifox · 配置项目映射，启用当前代码模块")?;
     if module.is_some() && selected.next().is_some() { return Err("当前模块匹配多条配置，请保留一条".into()); }
     let id = |s: &str| s.trim().parse::<u64>().ok().filter(|n| *n>0).ok_or("目标 ID 必须是正整数");
     let mut opts = json!({"moduleId":id(&row.module)?});
@@ -39,11 +39,24 @@ fn destination(rows: &[Mapping], module: Option<&str>) -> Result<(u64,Value),Err
     Ok((id(&row.project)?,opts))
 }
 
-fn mappings(root: &str) -> Result<Vec<Mapping>,Error> {
-    if let Some(saved) = host::storage::get(&config::key(root))? {
-        return serde_json::from_str(&saved).map_err(|_| Error::Invalid("项目映射数据损坏".into()));
-    }
-    Ok(Vec::new())
+#[derive(Deserialize,serde::Serialize,Default)]
+struct ProjectSettings {
+    rows: Vec<Mapping>,
+    #[serde(default)]
+    strategy: String,
+}
+
+fn project_settings(root: &str) -> Result<ProjectSettings,Error> {
+    let Some(saved) = host::storage::get(&config::key(root))? else {
+        return Ok(ProjectSettings::default());
+    };
+    // Earlier versions stored only the mapping array and inherited the IDE strategy
+    let parsed = if saved.trim_start().starts_with('[') {
+        serde_json::from_str(&saved).map(|rows| ProjectSettings { rows, ..Default::default() })
+    } else {
+        serde_json::from_str(&saved)
+    };
+    parsed.map_err(|_| Error::Invalid("项目映射数据损坏".into()))
 }
 
 fn request(project: u64, action: &str, body: Value) -> Result<Value, Error> {
@@ -160,8 +173,13 @@ impl Plugin for SyncPlugin {
             preview(&doc)?;
             return Ok(None);
         }
-        let (project,opts) = destination(&mappings(&base)?,Some(relative))?;
-        let strategy = host::setting_string("strategy").unwrap_or_else(|| "KEEP_EXISTING".into());
+        let settings = project_settings(&base)?;
+        let (project,opts) = destination(&settings.rows,Some(relative))?;
+        let strategy = if settings.strategy.is_empty() {
+            host::setting_string("strategy").unwrap_or_else(|| "KEEP_EXISTING".into())
+        } else {
+            settings.strategy
+        };
         let summary = format!("来源 {relative}\n项目 {project}\n目标 {opts}\n未填分支为主分支，未填目录为根目录\n接口及模型策略 {strategy}\n将发送 OpenAPI 文档和注释，共 {} 个接口\n{}",
             routes.len(),routes.join("\n"));
         if host::confirm("确认上传到 Apifox？",&summary)? && !task.is_cancelled() {
