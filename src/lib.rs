@@ -2,6 +2,7 @@ mod api;
 mod config;
 mod java;
 mod schema;
+mod scope;
 #[cfg(test)]
 mod tests;
 
@@ -25,9 +26,11 @@ struct Mapping {
     branch: String,
     #[serde(default)]
     folder: String,
+    #[serde(default)]
+    names: std::collections::BTreeMap<String,String>,
 }
 
-fn destination(rows: &[Mapping], module: Option<&str>) -> Result<(u64,Value),Error> {
+fn destination<'a>(rows: &'a [Mapping], module: Option<&str>) -> Result<(&'a Mapping,u64,Value),Error> {
     let mut selected = rows.iter().filter(|m| m.enabled && module.is_none_or(|name|
         !m.source.trim().is_empty() && (name == m.source.trim() || name.rsplit('/').next()==Some(m.source.trim()))));
     let row = selected.next().ok_or("请右键选择 Apifox · 接口同步 → Apifox · 配置项目映射，启用当前代码模块")?;
@@ -36,7 +39,7 @@ fn destination(rows: &[Mapping], module: Option<&str>) -> Result<(u64,Value),Err
     let mut opts = json!({"moduleId":id(&row.module)?});
     if !row.branch.trim().is_empty() { opts["targetBranchId"] = json!(id(&row.branch)?); }
     if !row.folder.trim().is_empty() { opts["targetEndpointFolderId"] = json!(id(&row.folder)?); }
-    Ok((id(&row.project)?,opts))
+    Ok((row,id(&row.project)?,opts))
 }
 
 #[derive(Deserialize,serde::Serialize,Default)]
@@ -60,7 +63,7 @@ fn project_settings(root: &str) -> Result<ProjectSettings,Error> {
 }
 
 fn request(project: u64, action: &str, body: Value) -> Result<Value, Error> {
-    if !host::secret_is_set("token") { return Err("请在插件 Secrets 中填写 Apifox 访问令牌".into()); }
+    if !host::secret_is_set("token") { return Err("请在工具 → Apifox · 配置项目映射中保存访问令牌".into()); }
     let data = body.to_string();
     if data.contains("{{secret:") || data.len() > 8*1024*1024 {
         return Err("文档含保留的密钥占位符或超过 8 MiB，已停止发送".into());
@@ -157,7 +160,7 @@ impl Plugin for SyncPlugin {
         }
         let (dir,_) = path.rsplit_once("/src/main/java/").ok_or("请打开 src/main/java 下的源码")?;
         let base = project.root()?.replace('\\',"/");
-        let relative = dir.strip_prefix(&format!("{base}/")).unwrap_or(dir);
+        let relative = if dir==base { "." } else { dir.strip_prefix(&format!("{base}/")).unwrap_or(dir) };
         let src = editor.document()?.text;
         let cursor = if id.ends_with("-class") { None } else {
             let range = editor.selections()?.first().copied().ok_or("未获取到光标")?;
@@ -173,14 +176,20 @@ impl Plugin for SyncPlugin {
             preview(&doc)?;
             return Ok(None);
         }
-        let settings = project_settings(&base)?;
-        let (project,opts) = destination(&settings.rows,Some(relative))?;
-        let strategy = if settings.strategy.is_empty() {
-            host::setting_string("strategy").unwrap_or_else(|| "KEEP_EXISTING".into())
-        } else {
-            settings.strategy
+        let scope = scope::Scope::read(&workspace.project,&base)?;
+        let settings = scope.settings(&base,scope.global)?;
+        let (row,project,opts) = destination(&settings.rows,Some(relative))?;
+        let strategy = settings.strategy;
+        let policy = match strategy.as_str() {
+            "KEEP_EXISTING" => "保留已有内容，只新增",
+            "AUTO_MERGE" => "自动合并",
+            "OVERWRITE_EXISTING" => "覆盖匹配项",
+            _ => return Err("未知覆盖策略".into()),
         };
-        let summary = format!("来源 {relative}\n项目 {project}\n目标 {opts}\n未填分支为主分支，未填目录为根目录\n接口及模型策略 {strategy}\n将发送 OpenAPI 文档和注释，共 {} 个接口\n{}",
+        let target = config::describe(row)?;
+        let mode = if scope.global { "全局映射" } else { "项目映射" };
+        let source = if relative=="." { "根模块" } else { relative };
+        let summary = format!("来源 {source}（{mode}）\n{target}\n接口及模型处理方式 {policy}\n将发送 OpenAPI 文档和注释，共 {} 个接口\n{}",
             routes.len(),routes.join("\n"));
         if host::confirm("确认上传到 Apifox？",&summary)? && !task.is_cancelled() {
             task.report(0,None,Some("上传到 Apifox"));

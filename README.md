@@ -2,11 +2,30 @@
 
 面向 OpenIDEA 0.1.60（插件 API 1.23）的 Rust / WASI 插件。编辑器右键可预览或上传当前 Spring 接口、当前 Controller。预览只读取本地源码，无需令牌或运行后端。
 
+## 安装与更新
+
+社区插件，由 chenhai8 维护，采用 [MIT 许可证](LICENSE)。市场收录后，在 Settings → Plugins → Available 搜索 **open-apifox-sync**，核对发布者 **chenhai8**。通过齿轮菜单的 Update All 更新。也可以从 [Releases](https://github.com/chenhai8/open-apifox-sync/releases) 下载签名的 `.oiplugin`，通过 Install Plugin from Package File… 安装。
+
+从旧版升级时，先记录映射与覆盖策略，停用旧版，再安装新 ID `chenhai8.open-apifox-sync`，重新保存令牌与映射。旧版与新版的插件存储相互独立。发布者操作见[市场发布指南](PUBLISHING.md)。
+
+## 权限与数据流
+
+| 权限 | 用途 |
+| --- | --- |
+| `editor.read` | 读取当前编辑器内容和光标位置，识别待同步的方法 |
+| `project.read` | 按需查找模块、Controller 及其依赖类型，读取 Git 工作目录指针 |
+| `vcs.read` | 识别 Git 远端，使同仓库工作目录共享映射 |
+| `storage` | 在本机保存项目映射、全局映射、范围选择及覆盖策略 |
+| `secrets` | 由 OpenIDEA 保管令牌并为 Apifox 请求注入凭据 |
+| `net:api.apifox.com` | 验证令牌、查询项目与目标列表、向所选目标导入 OpenAPI 文档 |
+
+预览在本地完成。上传前请检查目标和文档，路径、字段、类型和源码注释可能包含内部信息。仅在确认上传后发送接口文档。请勿在 issue、截图、构建日志中提供真实令牌或公司数据。
+
 ## 从 GitHub 构建和安装
 
 1. 将本目录内容放到仓库根目录，确保包含隐藏的 `.github/workflows/build.yml` 和 `.gitignore`。不要上传本地的 `.sdk-ref`，其中只有 SDK 参考资料和语法检查工具。
 2. 推送后在 Actions 打开 Build open-apifox-sync，或在默认分支手动 Run workflow。工作流运行单元测试、编译 wasm32-wasip2，再用同版本官方 CLI 检查插件包。构建无需 Apifox 令牌。
-3. 成功后下载 Artifacts 下的 **open-apifox-sync**。解压 GitHub 下载的 ZIP，取出 open-apifox-sync-0.2.4.oiplugin。另一个 build-lock 只含首次解析的 Cargo.lock，需要固定后续构建依赖时可将它提交到根目录。
+3. 成功后下载 Artifacts 下的 **open-apifox-sync**。解压 GitHub 下载的 ZIP，取出 chenhai8.open-apifox-sync-1.0.0.oiplugin。另一个 build-lock 只含首次解析的 Cargo.lock，需要固定后续构建依赖时可将它提交到根目录。
 4. 在 Settings → Plugins → 齿轮菜单 → Install Plugin from Package File… 选择解压得到的 .oiplugin 文件。检查未签名本地包的权限后启用。
 
 ## 先预览，再配置
@@ -15,11 +34,14 @@
 
 ## 配置项目映射
 
-关闭原生设置窗口后，在主窗口选择「工具 → Apifox · 配置项目映射」，也可在 Java 编辑器右键菜单「Apifox · 接口同步」 中打开。验证进度和结果直接显示在令牌输入框下方。测试已有令牌时留空令牌输入框即可。新版需要授予 storage 权限，映射按打开的工作区保存。
+关闭原生设置窗口后，在主窗口选择「工具 → Apifox · 配置项目映射」，也可在 Java 编辑器右键菜单「Apifox · 接口同步」 中打开。验证进度和结果直接显示在令牌输入框下方。测试已有令牌时留空令牌输入框即可。插件使用 storage 和 vcs.read 权限，在本机保存映射并识别仓库。
 
 1. 在页首输入令牌并点击「保存并测试」。已有令牌可以留空。输入新令牌会先替换 Secrets 中的旧值，再请求当前用户的项目列表。验证不需要映射，不会导入或导出文档。
 2. 仅在添加映射或首次聚焦代码模块时查找文件路径，同一配置窗口内复用结果。选择包含 src/main/java 下 *Controller.java 的候选模块（排除 feign 目录）。项目下拉框可直接按团队名、项目名称或 ID 搜索。选择目标项目后选择分支、模块和目录。编辑已有映射可点「刷新目标列表」。列表不可用时展开「手动填写目标 ID」，填好后点击「应用到当前行」。
-3. 点击「保存当前项目映射」。映射只使用项目配置对话框中保存的数据，旧表格中的条目需要重新配置。可直接选择当前项目的覆盖策略，默认沿用 IDE 设置。切换账号后请重新核对映射。
+3. 选择项目映射或全局映射和覆盖策略，点击「保存并使用当前映射」。只有当前选中的范围会被保存。切换账号后请重新核对映射。
+   - 项目映射按 Git origin 的主机和路径识别仓库，只有一个其他远端时使用该远端。同一远端的 Worktree 和独立克隆共享映射。没有远端时尝试按标准 Worktree 的绝对 gitdir 指针识别主目录，其余情况按本地目录保存。
+   - 全局映射只供主动选择它的仓库共用，修改会影响所有正在使用它的仓库。切回项目映射并保存可恢复该仓库独立配置。令牌由同一用户的插件 Secrets 共享。
+   - 升级后首次从原工作目录打开配置，刷新目标列表核对名称并保存一次，让其他 Worktree 使用该映射。已指定的覆盖策略保留，原先继承 IDE 的设置改为只新增。确认框显示已保存名称，远端改名后请刷新并保存。
 4. 列表接口采用 Apifox CLI 2.2.12 的请求方式，依赖服务端兼容性。列表读取成功不代表拥有上传权限。配置页不会自动上传任何接口。
 
 也可以在 Settings → Plugins 中找到插件的 Secrets，填写 Apifox API 访问令牌。令牌由宿主保存并替换请求头占位符。请勿写入映射表、GitHub Secrets、源码或日志。只连接公网 api.apifox.com。

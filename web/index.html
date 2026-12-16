@@ -31,7 +31,7 @@ footer{position:sticky;bottom:0;padding:14px 0;background:var(--bg);border-top:1
 .choices [aria-selected=true],.choices [role=option]:hover{background:var(--panel);color:var(--accent)}
 </style>
 <main>
-<small>open-apifox-sync　/　当前工作区</small>
+<small>open-apifox-sync　/　同步设置</small>
 <h1>上传到 Apifox</h1>
 <section>
 <header><h2>API 访问令牌</h2><small>api.apifox.com</small></header>
@@ -39,19 +39,23 @@ footer{position:sticky;bottom:0;padding:14px 0;background:var(--bg);border-top:1
 <p id="notice" role="status">正在读取配置…</p>
 </section>
 <section>
+<div class="grid">
+<label>映射范围<select id="scope" disabled>
+<option value="project">项目映射</option>
+<option value="global">全局映射</option>
+</select></label>
 <label>已有接口与模型的处理方式
 <select id="strategy" disabled>
-<option value="">沿用 IDE 设置</option>
 <option value="KEEP_EXISTING">保留已有内容 · 只新增</option>
 <option value="AUTO_MERGE">自动合并匹配的接口和模型</option>
 <option value="OVERWRITE_EXISTING">覆盖匹配的接口和模型</option>
 </select></label>
-<p>仅在右键确认上传时生效。共享模型的改动可能影响引用它的其他接口。</p>
+</div><p id="scopeHint"></p><p>仅在右键确认上传时生效。共享模型的改动可能影响引用它的其他接口。</p>
 </section>
 <header><h2>模块映射</h2><button id="add" disabled>＋ 添加映射</button></header>
 <p>选择代码模块和目标项目。分支默认主分支，目录默认根目录。</p>
 <div id="rows"></div><p id="empty">还没有映射，点击「添加映射」开始。</p>
-<footer><p id="status" role="status"></p><button id="save" disabled class="primary">保存当前项目映射</button></footer>
+<footer><p id="status" role="status"></p><button id="save" disabled class="primary">保存并使用当前映射</button></footer>
 </main>
 <template id="card">
 <article>
@@ -96,10 +100,16 @@ openidea.onMessage(raw=>{
   if(reply.error)task.reject(Error(reply.error))
   else task.resolve(reply.data)
 })
-function fill(el,items,current,placeholder){
+function fill(el,items,current,placeholder,savedName=''){
+  const oldName=el.value===current?el.selectedOptions[0]?.dataset.name:''
   const options=[new Option(placeholder,'')]
-  for(const item of items)options.push(new Option(item.name+(item.id===item.name?'':' · '+item.id),item.id))
-  if(current&&!items.some(i=>i.id===current))options.push(new Option('已选 · '+current,current))
+  function append(name,id){
+    const opt=new Option(name||'待获取名称，请刷新',id)
+    opt.dataset.name=name||''
+    options.push(opt)
+  }
+  for(const item of items)append(item.name,item.id)
+  if(current&&!items.some(i=>i.id===current))append(el.classList.contains('source')?(current==='.'?'根模块':current):(savedName||oldName),current)
   el.replaceChildren(...options)
   el.value=current||''
 }
@@ -120,8 +130,8 @@ function add(row={}){
     filter.removeAttribute('aria-activedescendant')
     filter.value=project.value?project.selectedOptions[0].textContent:''
   }
-  function showProjects(value){
-    fill(project,projects,value,'请选择项目')
+  function showProjects(value,savedName){
+    fill(project,projects,value,'请选择项目',savedName)
     closeChoices()
   }
   function choose(item){
@@ -140,7 +150,7 @@ function add(row={}){
       el.setAttribute('role','option')
       el.id=choices.id+'-'+i
       el.dataset.id=p.id
-      el.textContent=p.name+' · '+p.id
+      el.textContent=p.name||'名称不可用'
       return el
     }))
     if(!matches.length)choices.textContent=projects.length?'没有匹配项目':'请先测试令牌加载项目'
@@ -167,7 +177,13 @@ function add(row={}){
     filter.setAttribute('aria-activedescendant',items[cursor].id)
     items[cursor].scrollIntoView({block:'nearest'})
   }
-  function snapshot(){return {enabled:enabled.checked,source:source.value,project:project.value,branch:branch.value,module:module.value,folder:folder.value}}
+  function snapshot(){
+    const names={}
+    for(const el of [project,branch,module,folder]){
+      if(el.value)names[el.className]=el.selectedOptions[0]?.dataset.name||''
+    }
+    return {enabled:enabled.checked,source:source.value,project:project.value,branch:branch.value,module:module.value,folder:folder.value,names}
+  }
   async function load(level){
     const generation=++version, session=account, data=snapshot()
     const valid=()=>generation===version&&session===account&&card.isConnected
@@ -201,10 +217,10 @@ function add(row={}){
   }
   source.onfocus=loadSources
   fill(source,sources,row.source,'请选择代码模块')
-  showProjects(row.project)
-  fill(branch,[],row.branch,'主分支')
-  fill(module,[],row.module,'请选择模块')
-  fill(folder,[],row.folder,'根目录')
+  showProjects(row.project,row.names?.project)
+  fill(branch,[],row.branch,'主分支',row.names?.branch)
+  fill(module,[],row.module,'请选择模块',row.names?.module)
+  fill(folder,[],row.folder,'根目录',row.names?.folder)
   card.onchange=e=>{if(e.target!==filter)changed()}
   project.onchange=()=>{fill(branch,[],'','主分支');fill(module,[],'','请选择模块');fill(folder,[],'','根目录');load(0)}
   branch.onchange=()=>{fill(module,[],'','请选择模块');fill(folder,[],'','根目录');load(1)}
@@ -228,13 +244,45 @@ function add(row={}){
     details.open=false;changed()
     note(tip,'已应用手填 ID，尚未验证目标权限')
   }
-  one('.refresh').onclick=()=>load(0)
+  one('.refresh').onclick=async()=>{
+    if(project.value&&!project.selectedOptions[0]?.dataset.name){
+      const session=account
+      note(tip,'正在读取项目名称…')
+      try{
+        const items=await call('user-projects')
+        if(session!==account||!card.isConnected)return
+        projects=items
+        showProjects(project.value)
+      }catch(e){note(tip,e.message,'bad');return}
+    }
+    load(0)
+  }
   one('.remove').onclick=()=>{cards.delete(card);card.remove();changed()}
   cards.set(card,{snapshot,projects:()=>{showProjects(project.value);note(tip,'重新选择项目或刷新目标列表')},local:()=>fill(source,sources,source.value,'请选择代码模块')})
   $('rows').append(card)
 }
 $('add').onclick=()=>{add();changed();loadSources()}
 $('strategy').onchange=changed
+let repository, shared, active, drafts
+function snapshotSettings(){
+  return {strategy:$('strategy').value,rows:[...cards.values()].map(c=>c.snapshot())}
+}
+function renderScope(scope){
+  active=scope
+  $('scope').value=scope
+  $('scopeHint').textContent=scope==='global'
+    ?'保存后，本仓库使用全局映射。更改会影响所有选择全局映射的仓库。'
+    :shared?'同一 Git 仓库的不同工作目录共用此映射。':'当前项目使用本地目录标识。'
+  $('strategy').value=drafts[active].strategy||'KEEP_EXISTING'
+  cards.clear()
+  $('rows').replaceChildren()
+  drafts[active].rows.forEach(add)
+}
+$('scope').onchange=()=>{
+  drafts[active]=snapshotSettings()
+  renderScope($('scope').value)
+  changed()
+}
 $('test').onclick=async()=>{
   const token=$('token'), button=$('test')
   button.disabled=token.disabled=true
@@ -262,23 +310,24 @@ $('save').onclick=async()=>{
     note($('status'),'请先应用手填 ID 或收起手动填写区域','bad');return
   }
   const start=revision
-  $('save').disabled=true
+  $('scope').disabled=$('save').disabled=true
   try{
-    await call('save',{strategy:$('strategy').value,rows:[...cards.values()].map(c=>c.snapshot())})
+    await call('save',{repository,global:active==='global',...snapshotSettings()})
     if(start===revision)note($('status'),'已保存。关闭窗口，在 Controller 方法内右键 → Apifox · 接口同步 → 上传当前接口到 Apifox','ok')
   }catch(e){note($('status'),e.message,'bad')}
-  finally{$('save').disabled=false}
+  finally{$('scope').disabled=$('save').disabled=false}
 }
 async function init(){
   try{
     const state=await call('init')
     workspace=state.workspace
-    $('strategy').options[0].textContent='沿用 IDE 设置 · '+state.defaultStrategy
-    $('strategy').value=state.strategy||''
-    $('strategy').disabled=false
-    state.rows.filter(r=>r.source||r.project||r.module).forEach(add)
+    repository=state.repository
+    shared=state.shared
+    drafts={project:state.projectSettings,global:state.globalSettings}
+    renderScope(state.global?'global':'project')
+    $('scope').disabled=$('strategy').disabled=false
     if(state.stored)$('token').placeholder='已保存，留空使用原令牌'
-    note($('notice'),state.stored?'令牌已保存，点击测试加载项目':'令牌仅保存在 OpenIDEA Secrets')
+    note($('notice'),state.stored?'令牌已保存，点击测试加载项目':'令牌由 OpenIDEA Secrets 保存，所有项目共用')
     $('test').disabled=$('add').disabled=$('save').disabled=false
   }catch(e){note($('notice'),e.message,'bad');return}
 }
@@ -291,7 +340,7 @@ async function loadSources(){
     const dirs=await call('local')
     sourceState='ready'
     note($('status'),'')
-    sources=dirs.map(id=>({name:id,id}))
+    sources=dirs.map(id=>({name:id==='.'?'根模块':id,id}))
     for(const c of cards.values())c.local()
     if(!dirs.length)note($('status'),'未找到 src/main/java 下的 *Controller.java，请检查当前项目','bad')
   }catch(e){sourceState='idle';note($('status'),e.message,'bad')}

@@ -86,7 +86,7 @@ fn refreshes_changed_source() {
     assert_eq!(cache.read("A.java","class A { long y; }".into()).unwrap().fields[0].name,"y");
 }
 
-const ROW: &str = r#"[{"enabled":true,"source":"biz","project":"15","module":"23","folder":"8","branch":"3"}]"#;
+const ROW: &str = r#"[{"enabled":true,"source":"biz","project":"15","module":"23","folder":"8","branch":"3","names":{"project":"Pack","module":"Produce","folder":"Orders","branch":"release"}}]"#;
 
 #[test]
 fn ambiguous_or_missing_destination_stops_upload() {
@@ -98,7 +98,7 @@ fn ambiguous_or_missing_destination_stops_upload() {
 
 #[test]
 fn upload_requires_confirmation_and_uses_selected_module() {
-    let mock = MockHost::install().with_capabilities(&["project.read","editor.read","storage","secrets","net:api.apifox.com"]);
+    let mock = MockHost::install().with_capabilities(&["project.read","editor.read","vcs.read","storage","secrets","net:api.apifox.com"]);
     host::storage::set(&config::key("/project"),ROW).unwrap();
     mock.set_secret("token","dummy");
     mock.open_editor("/project/biz/src/main/java/C.java","java",
@@ -176,7 +176,7 @@ fn mapping_storage_is_scoped_to_the_open_project() {
 fn settings_open_dialog_and_receive_project_mapping() {
     use openidea_plugin::views::{Views,ViewEvent};
 
-    let mock = MockHost::install().with_capabilities(&["project.read","storage","secrets"]);
+    let mock = MockHost::install().with_capabilities(&["project.read","vcs.read","storage","secrets"]);
     let workspace = config::key("/project");
     host::storage::set(&workspace,ROW).unwrap();
     let mut plugin = SyncPlugin::default();
@@ -187,7 +187,7 @@ fn settings_open_dialog_and_receive_project_mapping() {
     let messages = mock.view_messages();
     let reply: Value = serde_json::from_str(&messages[0].1).unwrap();
     assert_eq!(reply["data"]["workspace"],workspace);
-    assert_eq!(reply["data"]["rows"][0]["module"],"23");
+    assert_eq!(reply["data"]["projectSettings"]["rows"][0]["module"],"23");
     let stale = json!({"op":"save","workspace":"other","id":2,"rows":[]});
     plugin.handle("mapping",ViewEvent::Message(stale.to_string()),&mock.invocation()).unwrap();
     assert!(mock.view_messages()[1].1.contains("当前项目已切换"));
@@ -211,7 +211,7 @@ fn module_list_uses_controller_paths_without_feign_or_tests() {
 
 #[test]
 fn upload_only_current_method_with_workspace_strategy() {
-    let mock = MockHost::install().with_capabilities(&["project.read","editor.read","storage","secrets","net:api.apifox.com"]);
+    let mock = MockHost::install().with_capabilities(&["project.read","editor.read","vcs.read","storage","secrets","net:api.apifox.com"]);
     let rows: Value = serde_json::from_str(ROW).unwrap();
     let settings = json!({"rows":rows,"strategy":"AUTO_MERGE"});
     host::storage::set(&config::key("/project"),&settings.to_string()).unwrap();
@@ -231,6 +231,51 @@ fn upload_only_current_method_with_workspace_strategy() {
     mock.answer_next_prompt(Some(&["ok"]));
     SyncPlugin::default().run_command("upload",&mock.invocation(),None).unwrap();
     assert_eq!(mock.requests().len(),1);
+}
+
+#[test]
+fn worktrees_share_project_settings_and_global_is_opt_in() {
+    let mock = MockHost::install().with_capabilities(&["project.read","vcs.read","storage"]);
+    let project = mock.invocation().project().unwrap();
+    mock.set_vcs_remotes(&[("origin","git@code.example.org:team/pack.git")]);
+    let first = scope::Scope::read(&project,"/first").unwrap();
+    host::storage::set(&config::key("/first"),ROW).unwrap();
+    let mut saved = first.settings("/first",false).unwrap();
+    assert_eq!(saved.strategy,"KEEP_EXISTING");
+    first.save(false,&saved).unwrap();
+    mock.set_vcs_remotes(&[("origin","https://code.example.org/team/pack.git")]);
+    let second = scope::Scope::read(&project,"/second").unwrap();
+    assert_eq!(second.settings("/second",false).unwrap().rows[0].module,"23");
+    saved.strategy="AUTO_MERGE".into();
+    second.save(true,&saved).unwrap();
+    assert!(scope::Scope::read(&project,"/first").unwrap().global);
+    assert_eq!(first.settings("/first",false).unwrap().strategy,"KEEP_EXISTING");
+    mock.set_vcs_remotes(&[("origin","https://code.example.org/other/pack.git")]);
+    let other = scope::Scope::read(&project,"/third").unwrap();
+    assert!(!other.global);
+    assert!(other.settings("/third",false).unwrap().rows.is_empty());
+    assert_eq!(other.settings("/third",true).unwrap().strategy,"AUTO_MERGE");
+}
+
+#[test]
+fn linked_worktree_without_remote_uses_main_checkout() {
+    let mock = MockHost::install().with_capabilities(&["project.read","vcs.read","storage"]);
+    mock.add_file(".git","gitdir: G:/pack-mom/.git/worktrees/feature");
+    let project = mock.invocation().project().unwrap();
+    let scope = scope::Scope::read(&project,"/project").unwrap();
+    assert_eq!(scope.repository,"G:/pack-mom");
+}
+
+#[test]
+fn confirmation_shows_names_and_default_destinations() {
+    let mut rows: Vec<Mapping> = serde_json::from_str(ROW).unwrap();
+    let row = &mut rows[0];
+    let text = config::describe(row).unwrap();
+    assert_eq!(text,"项目  Pack\n分支  release\n模块  Produce\n目录  Orders");
+    row.folder.clear();
+    row.branch.clear();
+    let text = config::describe(row).unwrap();
+    assert!(text.contains("主分支") && text.contains("根目录"));
 }
 
 #[test]

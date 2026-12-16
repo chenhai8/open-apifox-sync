@@ -4,3 +4,5 @@
 /*.zip
 /.idea/
 .env
+*.key
+*.oiplugin

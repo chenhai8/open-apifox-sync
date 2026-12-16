@@ -1,14 +1,18 @@
-id = "open-apifox-sync"
+id = "chenhai8.open-apifox-sync"
 name = "open-apifox-sync"
-version = "0.2.4"
+version = "1.0.0"
 description = "从当前 Java 方法或 Controller 预览并同步 Spring 接口到 Apifox"
-authors = ["open-apifox-sync contributors"]
+authors = ["chenhai8"]
+homepage = "https://github.com/chenhai8/open-apifox-sync"
+license = "MIT"
+icon = "icon.svg"
+change-notes = "支持当前接口和 Controller 预览与上传、同仓库映射共享及全局映射"
 categories = ["tools"]
 engines.openidea = "^1.23"
 wasm = "dist/plugin.wasm"
 
 [capabilities]
-required = ["editor.read", "project.read", "net:api.apifox.com", "secrets", "storage"]
+required = ["editor.read", "project.read", "net:api.apifox.com", "secrets", "storage", "vcs.read"]
 
 [[contributes.dialogs]]
 id = "mapping"
@@ -35,14 +39,6 @@ command = "configure"
 name = "token"
 label = "Apifox API 访问令牌"
 description = "只用于 api.apifox.com，请在此处填写个人令牌"
-
-[contributes.settings]
-title = "open-apifox-sync"
-
-[[contributes.settings.pages]]
-id = "sync"
-title = "上传到 Apifox"
-schema = "settings.json"
 
 [[contributes.commands]]
 id = "test"

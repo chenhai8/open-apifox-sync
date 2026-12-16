@@ -1,4 +1,4 @@
-use crate::{Mapping, SyncPlugin, destination, project_settings, ProjectSettings};
+use crate::{Mapping, SyncPlugin, destination, scope::Scope, ProjectSettings};
 use openidea_plugin::{Error, HttpRequest, Invocation, Project, host};
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use serde_json::{Value, json};
@@ -62,7 +62,7 @@ fn options(resource: &str, items: &[Value], output: &mut Vec<Value>, parent: &st
             continue;
         };
         let id = id.to_string();
-        let title = item["name"].as_str().or_else(|| item["title"].as_str()).unwrap_or(&id);
+        let title = item["name"].as_str().or_else(|| item["title"].as_str()).unwrap_or_default();
         let label = match item.pointer("/team/name").and_then(Value::as_str) {
             Some(team) => format!("{team} / {title}"),
             None => format!("{parent}{title}"),
@@ -94,6 +94,36 @@ pub fn list(resource: &str, data: &Value) -> Result<Vec<Value>,Error> {
     Ok(result)
 }
 
+// Old mappings and manually entered IDs may not yet have a display name
+pub fn describe(row: &Mapping) -> Result<String,Error> {
+    let data = json!({"project":row.project,"branch":row.branch,"module":row.module});
+    let mut lines = Vec::new();
+    for (field,label,id,default,resources) in [
+        ("project","项目",&row.project,"",&["user-projects"][..]),
+        ("branch","分支",&row.branch,"主分支",&["api-versions","sprint-branches"][..]),
+        ("module","模块",&row.module,"",&["modules"][..]),
+        ("folder","目录",&row.folder,"根目录",&["api-folders"][..]),
+    ] {
+        let mut name = row.names.get(field).cloned().unwrap_or_default();
+        if id.trim().is_empty() {
+            name = default.into();
+        } else if name.trim().is_empty() || name.as_str()==id.as_str() {
+            for resource in resources {
+                let values = list(resource,&data)?;
+                if let Some(value) = values.iter().find(|item| item["id"]==id.as_str()) {
+                    name = value["name"].as_str().unwrap_or_default().to_string();
+                    break;
+                }
+            }
+        }
+        if name.trim().is_empty() || name.as_str()==id.as_str() || name.chars().any(char::is_control) {
+            return Err(format!("无法确认{label}名称，请刷新目标列表并保存映射").into());
+        }
+        lines.push(format!("{label}  {name}"));
+    }
+    Ok(lines.join("\n"))
+}
+
 fn local_modules(project: &Project, root: &str) -> Result<Vec<String>,Error> {
     // Inspect file paths only, never parse the entire workspace on dialog open
     let mut paths = Vec::new();
@@ -102,7 +132,7 @@ fn local_modules(project: &Project, root: &str) -> Result<Vec<String>,Error> {
         let relative = path.strip_prefix(&format!("{root}/")).unwrap_or(&path);
         if relative.split('/').any(|s| s.eq_ignore_ascii_case("feign") || s == "target") { continue; }
         if relative.starts_with("src/main/java/") {
-            paths.push(root.rsplit('/').next().unwrap_or(root).to_owned());
+            paths.push(".".to_owned());
         } else if let Some((dir,_)) = relative.rsplit_once("/src/main/java/") {
             paths.push(dir.to_owned());
         }
@@ -121,10 +151,11 @@ fn handle_message(ctx: &Invocation, msg: &Value) -> Result<Value,Error> {
     }
     match msg["op"].as_str().unwrap_or_default() {
         "init" => {
-            let settings = project_settings(&root)?;
+            let scope = Scope::read(&project,&root)?;
             Ok(json!({"workspace":workspace,"stored":host::secret_is_set("token"),
-                "rows":settings.rows,"strategy":settings.strategy,
-                "defaultStrategy":host::setting_string("strategy").unwrap_or_else(|| "KEEP_EXISTING".into())}))
+                "repository":key(&scope.repository),"global":scope.global,
+                "shared":scope.repository.starts_with("git:") || scope.repository!=root,
+                "projectSettings":scope.settings(&root,false)?,"globalSettings":scope.settings(&root,true)?}))
         }
         "local" => Ok(json!(local_modules(&project,&root)?)),
         "token" => {
@@ -143,11 +174,15 @@ fn handle_message(ctx: &Invocation, msg: &Value) -> Result<Value,Error> {
                 destination(&rows,Some(&row.source))?;
             }
             let strategy = msg["strategy"].as_str().unwrap_or_default();
-            if !matches!(strategy,""|"KEEP_EXISTING"|"AUTO_MERGE"|"OVERWRITE_EXISTING") {
+            if !matches!(strategy,"KEEP_EXISTING"|"AUTO_MERGE"|"OVERWRITE_EXISTING") {
                 return Err("未知覆盖策略".into());
             }
             let settings = ProjectSettings { rows, strategy:strategy.to_owned() };
-            host::storage::set(&workspace,&json!(settings).to_string())?;
+            let scope = Scope::read(&project,&root)?;
+            if msg["repository"] != key(&scope.repository).as_str() {
+                return Err("仓库已切换，请重新打开映射页".into());
+            }
+            scope.save(msg["global"].as_bool().ok_or("请选择配置范围")?,&settings)?;
             Ok(Value::Null)
         }
         resource => {
