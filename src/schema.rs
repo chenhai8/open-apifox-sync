@@ -106,6 +106,50 @@ pub fn required(m: &Member) -> bool {
     ["NotNull","NotEmpty","NotBlank"].iter().any(|k| m.attrs.contains_key(*k))
 }
 
+pub fn description(m: &Member) -> String {
+    let mut notes = Vec::new();
+    if !m.doc.is_empty() { notes.push(m.doc.clone()); }
+    for (key, attrs) in &m.attrs {
+        let rule = match key.as_str() {
+            "NotBlank" => "不能为纯空白",
+            "NotEmpty" => "不能为空",
+            "NotNull" => "不能为 null",
+            "Size" | "Length" | "Min" | "Max" | "DecimalMin" | "DecimalMax" |
+            "Pattern" | "Email" | "Positive" | "PositiveOrZero" | "Negative" |
+            "NegativeOrZero" | "Past" | "PastOrPresent" | "Future" | "FutureOrPresent" => "",
+            _ => continue,
+        };
+        let args = attrs.iter()
+            .filter(|(k,_)| matches!(k.as_str(),"min"|"max"|"value"|"regexp"|"inclusive"|"groups"|"flags"))
+            .map(|(k,v)| format!("{k}={v}")).collect::<Vec<_>>();
+        let mut note = format!("@{key}");
+        if !args.is_empty() { note.push_str(&format!("({})",args.join(", "))); }
+        let message = attrs.get("message").and_then(|v| serde_json::from_str::<String>(v).ok());
+        let text = message.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(rule);
+        if !text.is_empty() { note.push_str(&format!(" {text}")); }
+        notes.push(note);
+    }
+    let literal = |key: &str, attr: &str| m.attrs.get(key)?.get(attr)
+        .and_then(|s| serde_json::from_str::<String>(s).ok()).filter(|s| !s.trim().is_empty());
+    let json = literal("JsonFormat","pattern");
+    let spring = literal("DateTimeFormat","pattern");
+    // 同一 DTO 可同时用于 JSON 请求体和 Spring 参数绑定
+    match (json, spring) {
+        (Some(j), Some(s)) if j != s => {
+            notes.push(format!("JSON 格式 {j}"));
+            notes.push(format!("Spring 参数格式 {s}"));
+        }
+        (Some(j), Some(_)) => notes.push(format!("时间格式 {j}")),
+        (Some(j), None) => notes.push(format!("JSON 格式 {j}")),
+        (None, Some(s)) => notes.push(format!("Spring 参数格式 {s}")),
+        _ => {}
+    }
+    if let Some(zone) = literal("JsonFormat","timezone") {
+        notes.push(format!("JSON 时区 {zone}"));
+    }
+    notes.join("；")
+}
+
 impl<'a> Models<'a> {
     pub fn new(cache: &'a mut Cache, source: &'a dyn Sources) -> Self {
         Self { schemas: json!({}), cache, source, loaded: BTreeMap::new(), keys: Vars::new() }
@@ -194,9 +238,10 @@ impl<'a> Models<'a> {
             let name = field.attrs.get("JsonProperty").and_then(|a| a.get("value"))
                 .map(|s| s.trim_matches('"')).unwrap_or(&field.name);
             let mut prop = self.schema(c,&field.ty,vars,depth)?;
-            if !field.doc.is_empty() {
+            let doc = description(field);
+            if !doc.is_empty() {
                 if prop.get("$ref").is_some() { prop = json!({"allOf":[prop]}); }
-                prop["description"] = json!(field.doc);
+                prop["description"] = json!(doc);
             }
             if required(field) { mandatory.push(name); }
             obj["properties"][name] = prop;

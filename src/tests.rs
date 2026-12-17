@@ -16,6 +16,14 @@ impl schema::Sources for Fixture {
                 @JsonIgnore private String secret;
                 private static final long serialVersionUID = 1L;
             }"#,
+            "Filter" => r#"package demo; class Filter {
+                /** 产品编号 */ @NotBlank(message="编号不能为空") @Size(max=20) private String code;
+                /** 开始时间 */ @NotNull
+                @JsonFormat(pattern="yyyy-MM-dd HH:mm:ss", timezone="GMT+8")
+                @DateTimeFormat(pattern="yyyy-MM-dd HH:mm:ss") private LocalDateTime start;
+                @JsonFormat(pattern="yyyy/MM/dd") @DateTimeFormat(pattern="yyyy-MM-dd") private LocalDate end;
+                @NotEmpty private List<String> names;
+            }"#,
             "Status" => "package demo; public enum Status { ON(1), OFF(0); }",
             _ => return Err(format!("unexpected read {name}")),
         };
@@ -59,12 +67,38 @@ fn reads_only_selected_dependencies_and_resolves_recursive_models() {
     let schemas = &doc["components"]["schemas"];
     let item = &schemas["Item"];
     assert_eq!(item["required"],json!(["product"]));
-    assert_eq!(item["properties"]["product"]["description"],"产品码");
+    assert_eq!(item["properties"]["product"]["description"],"产品码；@NotBlank 不能为纯空白");
     assert_eq!(item["properties"]["parent"]["$ref"],"#/components/schemas/Item");
     assert_eq!(item["properties"].as_object().unwrap().len(),3);
     assert_eq!(schemas["Status"]["enum"],json!(["ON","OFF"]));
     let response = op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].as_str().unwrap();
     assert_eq!(doc.pointer(&response[1..]).unwrap()["properties"]["data"]["items"]["$ref"],"#/components/schemas/Item");
+}
+
+#[test]
+fn carries_validation_and_time_notes_to_body_and_query() {
+    let source = Fixture(Cell::new(0));
+    let mut cache = Cache::default();
+    let mut models = Models::new(&mut cache,&source);
+    let c = java::parse(r#"package demo; @RestController class Orders {
+        @PostMapping("/save") public void save(@Valid @RequestBody Filter input) {}
+        @GetMapping("/search") public void search(Filter filter,
+            @RequestParam(required=false) @DateTimeFormat(pattern="HH:mm") LocalTime at) {}
+    }"#).unwrap();
+    let (doc,_) = api::build(&c,None,&mut models).unwrap();
+    let filter = &doc["components"]["schemas"]["Filter"];
+    assert_eq!(filter["required"],json!(["code","start","names"]));
+    let fields = &filter["properties"];
+    assert_eq!(fields["code"]["description"],"产品编号；@NotBlank 编号不能为空；@Size(max=20)");
+    assert_eq!(fields["start"]["description"],"开始时间；@NotNull 不能为 null；时间格式 yyyy-MM-dd HH:mm:ss；JSON 时区 GMT+8");
+    assert_eq!(fields["end"]["description"],"JSON 格式 yyyy/MM/dd；Spring 参数格式 yyyy-MM-dd");
+    let params = doc["paths"]["/search"]["get"]["parameters"].as_array().unwrap();
+    let start = params.iter().find(|p| p["name"]=="start").unwrap();
+    assert_eq!(start["required"],true);
+    assert_eq!(start["description"],fields["start"]["description"]);
+    let at = params.iter().find(|p| p["name"]=="at").unwrap();
+    assert_eq!(at["required"],false);
+    assert_eq!(at["description"],"Spring 参数格式 HH:mm");
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use crate::java::{Annotations, Class, Member};
-use crate::schema::{Models, required};
+use crate::schema::{Models, description, required};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -50,7 +50,9 @@ fn operation(c: &Class, m: &Member, models: &mut Models<'_>, path: &str) -> Resu
             let fields = obj["properties"].as_object().ok_or("查询对象含继承或枚举，请明确参数绑定")?;
             for (name,prop) in fields {
                 let mandatory = obj["required"].as_array().is_some_and(|r| r.iter().any(|v| v.as_str()==Some(name)));
-                params.push(json!({"name":name,"in":"query","schema":prop,"required":mandatory}));
+                let mut param = json!({"name":name,"in":"query","schema":prop,"required":mandatory});
+                if let Some(doc) = prop.get("description") { param["description"] = doc.clone(); }
+                params.push(param);
             }
             continue;
         }
@@ -64,7 +66,10 @@ fn operation(c: &Class, m: &Member, models: &mut Models<'_>, path: &str) -> Resu
                 && attr.get("required").map(String::as_str) != Some("false") && !a.ty.starts_with("Optional<"));
         }
         if loc == "path" && !path.contains(&format!("{{{name}}}")) { return Err(format!("路径参数 {name} 未匹配")); }
-        params.push(json!({"name":name,"in":loc,"required":mandatory,"schema":schema}));
+        let mut param = json!({"name":name,"in":loc,"required":mandatory,"schema":schema});
+        let doc = description(a);
+        if !doc.is_empty() { param["description"] = json!(doc); }
+        params.push(param);
     }
     for expr in path.split('{').skip(1) {
         let (key,_) = expr.split_once('}').ok_or("路径占位符未闭合")?;
