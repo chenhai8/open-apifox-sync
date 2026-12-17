@@ -170,7 +170,7 @@ impl Plugin for SyncPlugin {
         let workspace = Workspace { project, task:&task, root:format!("{dir}/src/main/java") };
         let c = self.cache.read(&path,src)?;
         let mut models = Models::new(&mut self.cache,&workspace);
-        let (doc,routes) = api::build(&c,cursor,&mut models)?;
+        let (mut doc,routes) = api::build(&c,cursor,&mut models)?;
         if task.is_cancelled() { return Err(Error::Cancelled); }
         if id.starts_with("preview") {
             preview(&doc)?;
@@ -178,7 +178,7 @@ impl Plugin for SyncPlugin {
         }
         let scope = scope::Scope::read(&workspace.project,&base)?;
         let settings = scope.settings(&base,scope.global)?;
-        let (row,project,opts) = destination(&settings.rows,Some(relative))?;
+        let (row,project,mut opts) = destination(&settings.rows,Some(relative))?;
         let strategy = settings.strategy;
         let policy = match strategy.as_str() {
             "KEEP_EXISTING" => "保留已有内容，只新增",
@@ -186,7 +186,12 @@ impl Plugin for SyncPlugin {
             "OVERWRITE_EXISTING" => "覆盖匹配项",
             _ => return Err("未知覆盖策略".into()),
         };
-        let target = config::describe(row)?;
+        if row.folder.trim().is_empty() && !c.folder.is_empty() {
+            task.report(0,None,Some("匹配 Apifox 接口目录"));
+        }
+        let folder = config::controller_folder(row,&c.folder,&mut opts,&mut doc)?;
+        if task.is_cancelled() { return Err(Error::Cancelled); }
+        let target = config::describe(row,folder.as_deref())?;
         let mode = if scope.global { "全局映射" } else { "项目映射" };
         let source = if relative=="." { "根模块" } else { relative };
         let summary = format!("来源 {source}（{mode}）\n{target}\n接口及模型处理方式 {policy}\n将发送 OpenAPI 文档和注释，共 {} 个接口\n{}",

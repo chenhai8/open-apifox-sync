@@ -192,7 +192,7 @@ fn folder_list_includes_selected_branch_and_module() {
     });
     let rows = config::list("api-folders",&json!({"project":"15","module":"23","branch":"3"})).unwrap();
     assert_eq!(rows.len(),2);
-    assert_eq!(rows[1],json!({"id":"8","name":"Orders / Read"}));
+    assert_eq!(rows[1],json!({"id":"8","name":"Orders / Read","title":"Read"}));
     assert!(config::list("modules",&json!({"project":"15/other"})).is_err());
     assert_eq!(mock.requests().len(),1);
 }
@@ -304,11 +304,11 @@ fn linked_worktree_without_remote_uses_main_checkout() {
 fn confirmation_shows_names_and_default_destinations() {
     let mut rows: Vec<Mapping> = serde_json::from_str(ROW).unwrap();
     let row = &mut rows[0];
-    let text = config::describe(row).unwrap();
+    let text = config::describe(row,None).unwrap();
     assert_eq!(text,"项目  Pack\n分支  release\n模块  Produce\n目录  Orders");
     row.folder.clear();
     row.branch.clear();
-    let text = config::describe(row).unwrap();
+    let text = config::describe(row,None).unwrap();
     assert!(text.contains("主分支") && text.contains("根目录"));
 }
 
@@ -317,4 +317,38 @@ fn partial_import_is_an_error() {
     assert!(report(json!({"data":{"counters":{"endpointCreated":1,"endpointUpdated":0,
         "endpointIgnored":0,"endpointFailed":0,"schemaFailed":1}}})).is_err());
     assert!(report(json!({})).is_err());
+}
+
+#[test]
+fn matches_controller_title_and_creates_only_on_import() {
+    let mock = MockHost::install().with_capabilities(&["secrets","net:api.apifox.com"]);
+    mock.set_secret("token","dummy");
+    mock.on_fetch(|r| {
+        assert!(r.url.ends_with("/projects/15/api-folders?branchId=3&moduleId=23"));
+        let data = json!({"data":[{"id":1,"name":"业务","children":[{"id":2,"name":"项目管理"},{"id":3,"name":"查询"}]},{"id":4,"name":"查询"}]});
+        Ok(HttpResponse {status:200,headers:vec![],body:data.to_string().into_bytes()})
+    });
+    let c = java::parse("/** 项目管理\n * 第二行说明\n * @author A */ @RestController class C {}").unwrap();
+    assert_eq!(c.folder,"项目管理");
+    let tagged = java::parse(r#"package demo; @Tag(name="查询") @RestController class C {}"#).unwrap();
+    let mut rows: Vec<Mapping> = serde_json::from_str(ROW).unwrap();
+    let row = &mut rows[0];
+    let mut doc = json!({"paths":{"/a":{"get":{},"post":{}}}});
+    let mut opts = json!({});
+    assert!(config::controller_folder(row,&c.folder,&mut opts,&mut doc).unwrap().is_none());
+    row.folder.clear();
+    assert!(config::controller_folder(row,"",&mut opts,&mut doc).unwrap().is_none());
+    assert!(mock.requests().is_empty());
+    let name = config::controller_folder(row,&c.folder,&mut opts,&mut doc).unwrap();
+    assert_eq!(name.as_deref(),Some("业务 / 项目管理（自动匹配）"));
+    assert_eq!(opts["targetEndpointFolderId"],2);
+    assert!(doc["paths"]["/a"]["get"].get("x-apifox-folder").is_none());
+    let mut opts = json!({});
+    assert!(config::controller_folder(row,&tagged.folder,&mut opts,&mut doc).is_err());
+    let created = config::controller_folder(row,"工单/维护",&mut opts,&mut doc).unwrap();
+    assert!(created.unwrap().contains("新建"));
+    assert!(opts.get("targetEndpointFolderId").is_none());
+    for verb in ["get","post"] {
+        assert_eq!(doc["paths"]["/a"][verb]["x-apifox-folder"],r"工单\/维护");
+    }
 }

@@ -18,6 +18,7 @@ pub struct Member {
 #[derive(Default, Debug)]
 pub struct Class {
     pub package: String,
+    pub folder: String,
     pub imports: Vec<String>,
     pub name: String,
     pub attrs: Annotations,
@@ -106,7 +107,11 @@ pub fn parse(src: &str) -> Result<Class> {
     let mut c = Class::default();
     let mut i = 0;
     while i < t.len() {
-        if t[i].starts_with("/**") || t[i] == "\u{feff}" { i += 1; continue; }
+        if t[i] == "\u{feff}" { i += 1; continue; }
+        if t[i].starts_with("/**") && matches!(t.get(i+1).copied(), Some("package" | "import")) {
+            i += 1;
+            continue;
+        }
         if !matches!(t[i], "package" | "import") { break; }
         let n = t[i..].iter().position(|s| *s == ";").ok_or("不完整的包声明")? + i;
         let name = t[i+1..n].concat();
@@ -114,6 +119,22 @@ pub fn parse(src: &str) -> Result<Class> {
         i = n + 1;
     }
     let (head, skip) = prefix(&t[i..])?;
+    // 只取类注释标题，避免把作者、日期和详细说明作为目录名
+    c.folder = t[i..i+skip].iter().rev().find(|s| s.starts_with("/**"))
+        .and_then(|s| s.trim_start_matches("/**").trim_end_matches("*/").lines()
+            .map(|line| line.trim().trim_start_matches('*').trim())
+            .find(|line| !line.is_empty() && !line.starts_with('@')))
+        .unwrap_or_default().to_string();
+    if c.folder.is_empty() {
+        for (annotation,key) in [("Tag","name"),("Api","tags")] {
+            if let Some(value) = head.attrs.get(annotation).and_then(|a| a.get(key)) {
+                if let Ok(label) = serde_json::from_str::<String>(value) {
+                    c.folder = label.trim().to_string();
+                    if !c.folder.is_empty() { break; }
+                }
+            }
+        }
+    }
     c.attrs = head.attrs;
     i += skip;
     let kind = *t.get(i).ok_or("未找到 Java 类")?;

@@ -67,7 +67,9 @@ fn options(resource: &str, items: &[Value], output: &mut Vec<Value>, parent: &st
             Some(team) => format!("{team} / {title}"),
             None => format!("{parent}{title}"),
         };
-        output.push(json!({"id":id,"name":label}));
+        let mut option = json!({"id":id,"name":label});
+        if resource == "api-folders" { option["title"] = json!(title); }
+        output.push(option);
         if let Some(children) = item["children"].as_array() {
             options(resource,children, output, &format!("{label} / "),depth+1)?;
         }
@@ -94,15 +96,41 @@ pub fn list(resource: &str, data: &Value) -> Result<Vec<Value>,Error> {
     Ok(result)
 }
 
+pub fn controller_folder(row: &Mapping, title: &str, opts: &mut Value, doc: &mut Value) -> Result<Option<String>,Error> {
+    if !row.folder.trim().is_empty() || title.is_empty() { return Ok(None); }
+    if title.chars().any(char::is_control) {
+        return Err("Controller 目录名包含控制字符，请手动选择目录".into());
+    }
+    let data = json!({"project":row.project,"branch":row.branch,"module":row.module});
+    let folders = list("api-folders",&data)?;
+    let mut matches = folders.iter().filter(|f| f["title"].as_str().is_some_and(|s| s.trim()==title));
+    if let Some(folder) = matches.next() {
+        if matches.next().is_some() {
+            return Err(format!("存在多个同名目录「{title}」，请在项目映射中手动选择目录").into());
+        }
+        opts["targetEndpointFolderId"] = json!(number(&folder["id"])?);
+        return Ok(Some(format!("{}（自动匹配）",folder["name"].as_str().unwrap_or(title))));
+    }
+    // 新目录交给导入请求创建，确认前只读目录列表
+    let escaped = title.replace('\\',r"\\").replace('/',r"\/");
+    let paths = doc["paths"].as_object_mut().ok_or("缺少接口路径")?;
+    for path in paths.values_mut() {
+        for operation in path.as_object_mut().ok_or("接口路径格式错误")?.values_mut() {
+            operation["x-apifox-folder"] = json!(escaped);
+        }
+    }
+    Ok(Some(format!("{title}（将在根目录下新建）")))
+}
+
 // Old mappings and manually entered IDs may not yet have a display name
-pub fn describe(row: &Mapping) -> Result<String,Error> {
+pub fn describe(row: &Mapping, auto_folder: Option<&str>) -> Result<String,Error> {
     let data = json!({"project":row.project,"branch":row.branch,"module":row.module});
     let mut lines = Vec::new();
     for (field,label,id,default,resources) in [
         ("project","项目",&row.project,"",&["user-projects"][..]),
         ("branch","分支",&row.branch,"主分支",&["api-versions","sprint-branches"][..]),
         ("module","模块",&row.module,"",&["modules"][..]),
-        ("folder","目录",&row.folder,"根目录",&["api-folders"][..]),
+        ("folder","目录",&row.folder,auto_folder.unwrap_or("根目录"),&["api-folders"][..]),
     ] {
         let mut name = row.names.get(field).cloned().unwrap_or_default();
         if id.trim().is_empty() {

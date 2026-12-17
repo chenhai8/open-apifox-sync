@@ -53,7 +53,7 @@ footer{position:sticky;bottom:0;padding:14px 0;background:var(--bg);border-top:1
 </div><p id="scopeHint"></p><p>仅在右键确认上传时生效。共享模型的改动可能影响引用它的其他接口。</p>
 </section>
 <header><h2>模块映射</h2><button id="add" disabled>＋ 添加映射</button></header>
-<p>选择代码模块和目标项目。分支默认主分支，目录默认根目录。</p>
+<p>选择代码模块和目标项目。分支默认主分支，目录留空时按 Controller 类注释匹配，未匹配时确认后新建，无标题时使用根目录。</p>
 <div id="rows"></div><p id="empty">还没有映射，点击「添加映射」开始。</p>
 <footer><p id="status" role="status"></p><button id="save" disabled class="primary">保存并使用当前映射</button></footer>
 </main>
@@ -73,7 +73,7 @@ footer{position:sticky;bottom:0;padding:14px 0;background:var(--bg);border-top:1
 <details><summary>手动填写目标 ID</summary>
 <div class="grid">
 <label>项目 ID<input inputmode="numeric"></label><label>分支 ID<input inputmode="numeric" placeholder="主分支"></label>
-<label>模块 ID<input inputmode="numeric"></label><label>目录 ID<input inputmode="numeric" placeholder="根目录"></label>
+<label>模块 ID<input inputmode="numeric"></label><label>目录 ID<input inputmode="numeric" placeholder="自动匹配"></label>
 </div><button class="apply">应用到当前行</button></details>
 <div class="bar"><p role="status"></p><button class="refresh">刷新目标列表</button></div>
 </article>
@@ -210,7 +210,7 @@ function add(row={}){
       if(data.module){
         const folders=await call('api-folders',data)
         if(!valid())return
-        fill(folder,folders,data.folder,'根目录')
+        fill(folder,folders,data.folder,'自动匹配 Controller 目录')
       }
       note(tip,errors.join(' · ')||'列表已更新',errors.length?'bad':'ok')
     }catch(e){if(valid())note(tip,e.message,'bad')}
@@ -220,11 +220,11 @@ function add(row={}){
   showProjects(row.project,row.names?.project)
   fill(branch,[],row.branch,'主分支',row.names?.branch)
   fill(module,[],row.module,'请选择模块',row.names?.module)
-  fill(folder,[],row.folder,'根目录',row.names?.folder)
+  fill(folder,[],row.folder,'自动匹配 Controller 目录',row.names?.folder)
   card.onchange=e=>{if(e.target!==filter)changed()}
-  project.onchange=()=>{fill(branch,[],'','主分支');fill(module,[],'','请选择模块');fill(folder,[],'','根目录');load(0)}
-  branch.onchange=()=>{fill(module,[],'','请选择模块');fill(folder,[],'','根目录');load(1)}
-  module.onchange=()=>{fill(folder,[],'','根目录');load(2)}
+  project.onchange=()=>{fill(branch,[],'','主分支');fill(module,[],'','请选择模块');fill(folder,[],'','自动匹配 Controller 目录');load(0)}
+  branch.onchange=()=>{fill(module,[],'','请选择模块');fill(folder,[],'','自动匹配 Controller 目录');load(1)}
+  module.onchange=()=>{fill(folder,[],'','自动匹配 Controller 目录');load(2)}
   const details=one('details')
   const inputs=[...details.querySelectorAll('input')]
   const targets=[project,branch,module,folder]
@@ -240,7 +240,7 @@ function add(row={}){
     showProjects(ids[0])
     fill(branch,[],ids[1],'主分支')
     fill(module,[],ids[2],'请选择模块')
-    fill(folder,[],ids[3],'根目录')
+    fill(folder,[],ids[3],'自动匹配 Controller 目录')
     details.open=false;changed()
     note(tip,'已应用手填 ID，尚未验证目标权限')
   }
