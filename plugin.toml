@@ -1,12 +1,12 @@
 id = "chenhai8.open-apifox-sync"
 name = "open-apifox-sync"
-version = "1.0.0"
+version = "1.0.1"
 description = "从当前 Java 方法或 Controller 预览并同步 Spring 接口到 Apifox"
 authors = ["chenhai8"]
 homepage = "https://github.com/chenhai8/open-apifox-sync"
 license = "MIT"
 icon = "icon.svg"
-change-notes = "支持当前接口和 Controller 预览与上传、同仓库映射共享及全局映射"
+change-notes = "安装包补充 OpenIDEA SDK 的 Apache 2.0 许可证及版权声明"
 categories = ["tools"]
 engines.openidea = "^1.23"
 wasm = "dist/plugin.wasm"
