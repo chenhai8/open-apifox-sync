@@ -62,6 +62,12 @@
 
 策略同时作用于接口和数据模型，修改共享模型可能影响其他接口。插件不会移动已有接口或删除未匹配资源。请求发出后无法撤销，网络中断时请先检查 Apifox 中的结果，再决定是否重新上传。
 
+## MyBatis-Plus 分页
+
+Controller 直接接收 `Page<T>`、`IPage<T>` 或 `PageDTO<T>` 时，仅生成 `current`（当前页码）和 `size`（每页条数），不读取入参泛型 `T` 的源码。普通分页参数展开为两个可选查询参数，带 `@RequestBody` 时保留为 JSON 对象。单独声明的查询 DTO 仍正常解析。
+
+分页响应（如 `R<IPage<ReportVo>>`）包含 `records`、`total`、`current`、`size` 和 `pages`，其中 `records` 按实际返回类型生成字段。
+
 ## DTO 校验与时间格式
 
 请求体和查询 DTO 的 `@NotBlank`、`@NotNull`、`@NotEmpty` 字段会标为必填。字段说明保留 Javadoc，并附上校验注解和字符串形式的 `message`。`@Size`、`@Min`、`@Max`、`@Pattern` 等规则仅写入说明，不单独触发必填。插件不推断运行时校验组。

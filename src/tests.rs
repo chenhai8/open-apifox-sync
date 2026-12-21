@@ -102,6 +102,56 @@ fn carries_validation_and_time_notes_to_body_and_query() {
 }
 
 #[test]
+fn pagination_skips_input_generic_and_preserves_response_records() {
+    let source = Fixture(Cell::new(0));
+    let mut cache = Cache::default();
+    let mut models = Models::new(&mut cache,&source);
+    let c = java::parse(r#"package demo;
+        import shared.R;
+        import com.baomidou.mybatisplus.core.metadata.IPage;
+        import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+        @RestController class Reports {
+            @GetMapping("/list") public R<IPage<Item>> list(Page<MissingDto> page, Filter filter) {}
+        }"#).unwrap();
+    let (doc,_) = api::build(&c,None,&mut models).unwrap();
+    let op = &doc["paths"]["/list"]["get"];
+    let params = op["parameters"].as_array().unwrap();
+    assert_eq!(params.len(),6);
+    for name in ["current","size"] {
+        let param = params.iter().find(|p| p["name"]==name).unwrap();
+        assert_eq!(param["in"],"query");
+        assert_eq!(param["required"],false);
+        assert_eq!(param["schema"]["format"],"int64");
+    }
+    assert!(params.iter().any(|p| p["name"]=="code" && p["required"]==true));
+    let wrapper = op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].as_str().unwrap();
+    let fields = &doc.pointer(&wrapper[1..]).unwrap()["properties"]["data"]["properties"];
+    assert_eq!(fields["records"]["items"]["$ref"],"#/components/schemas/Item");
+    assert_eq!(fields["total"]["type"],"integer");
+    assert_eq!(fields["pages"]["type"],"integer");
+    assert_eq!(source.0.get(),4);
+}
+
+#[test]
+fn pagination_body_ignores_missing_type_and_respects_other_imports() {
+    let source = Fixture(Cell::new(0));
+    let mut cache = Cache::default();
+    let mut models = Models::new(&mut cache,&source);
+    let c = java::parse(r#"package demo;
+        import com.baomidou.mybatisplus.extension.plugins.pagination.dto.*;
+        import demo.Page;
+        @RestController class Reports {
+            @PostMapping("/page") public void page(@RequestBody PageDTO<MissingDto> input) {}
+        }"#).unwrap();
+    assert!(schema::page_type(&c,"Page").is_none());
+    let (doc,_) = api::build(&c,None,&mut models).unwrap();
+    let fields = &doc["paths"]["/page"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"];
+    assert_eq!(fields.as_object().unwrap().len(),2);
+    assert!(fields.get("current").is_some() && fields.get("size").is_some());
+    assert_eq!(source.0.get(),0);
+}
+
+#[test]
 fn blocks_feign_and_duplicate_routes() {
     assert!(java::parse("@FeignClient(name=\"x\") interface Client {}").is_err());
     assert!(java::parse("@FeignClient @RestController class Client {}").is_err());

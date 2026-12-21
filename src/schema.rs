@@ -75,9 +75,34 @@ pub struct Models<'a> {
     keys: Vars,
 }
 
+pub fn page_type(c: &Class, base: &str) -> Option<&'static str> {
+    let name = base.rsplit('.').next()?;
+    let full = match name {
+        "Page" => "com.baomidou.mybatisplus.extension.plugins.pagination.Page",
+        "IPage" => "com.baomidou.mybatisplus.core.metadata.IPage",
+        "PageDTO" => "com.baomidou.mybatisplus.extension.plugins.pagination.dto.PageDTO",
+        _ => return None,
+    };
+    if base.contains('.') { return (base == full).then_some(full); }
+    let suffix = format!(".{name}");
+    if let Some(import) = c.imports.iter().find(|s| s.ends_with(&suffix)) {
+        return (import == full).then_some(full);
+    }
+    let package = full.rsplit_once('.')?.0;
+    c.imports.contains(&format!("{package}.*")).then_some(full)
+}
+
+pub fn page_parameters() -> Value {
+    json!({"type":"object","properties":{
+        "current":{"type":"integer","format":"int64","description":"当前页码"},
+        "size":{"type":"integer","format":"int64","description":"每页条数"}
+    }})
+}
+
 fn resolve(c: &Class, name: &str, vars: &Vars) -> String {
     if let Some(v) = vars.get(name) { return v.clone(); }
     if name.contains('.') { return name.into(); }
+    if let Some(page) = page_type(c,name) { return page.into(); }
     let suffix = format!(".{name}");
     c.imports.iter().find(|s| s.ends_with(&suffix)).cloned()
         .unwrap_or_else(|| format!("{}.{name}", c.package))
@@ -191,6 +216,15 @@ impl<'a> Models<'a> {
         };
         let name = base.rsplit('.').next().unwrap_or(base);
         let inner = args.last().copied().unwrap_or("Object");
+        if page_type(c,base).is_some() {
+            let mut page = page_parameters();
+            let fields = &mut page["properties"];
+            fields["total"] = json!({"type":"integer","format":"int64","description":"总记录数"});
+            fields["pages"] = json!({"type":"integer","format":"int64","description":"总页数"});
+            fields["records"] = json!({"type":"array","description":"当前页数据",
+                "items":self.schema(c,inner,vars,depth+1)?});
+            return Ok(page);
+        }
         Ok(match name {
             "String" | "char" | "Character" | "UUID" | "LocalTime" => json!({"type":"string"}),
             "LocalDate" => json!({"type":"string","format":"date"}),

@@ -1,5 +1,5 @@
 use crate::java::{Annotations, Class, Member};
-use crate::schema::{Models, description, required};
+use crate::schema::{Models, description, page_parameters, page_type, required};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -35,7 +35,10 @@ fn operation(c: &Class, m: &Member, models: &mut Models<'_>, path: &str) -> Resu
         if a.ty.contains("MultipartFile") || a.attrs.contains_key("RequestPart") {
             return Err(format!("{} 暂不支持 multipart",m.name));
         }
-        let schema = models.schema(c,&a.ty,&vars,0)?;
+        // 分页入参只描述翻页信息，不查找泛型 T 的源码
+        let base = a.ty.split_once('<').map_or(a.ty.as_str(), |(base,_)| base);
+        let paging = page_type(c,base).is_some();
+        let schema = if paging { page_parameters() } else { models.schema(c,&a.ty,&vars,0)? };
         if let Some(body) = a.attrs.get("RequestBody") {
             if op.get("requestBody").is_some() { return Err("存在多个请求体".into()); }
             op["requestBody"] = json!({"required":body.get("required").map(String::as_str)!=Some("false"),
@@ -44,9 +47,13 @@ fn operation(c: &Class, m: &Member, models: &mut Models<'_>, path: &str) -> Resu
         }
         let binding = [("PathVariable","path"),("RequestParam","query"),("RequestHeader","header"),("CookieValue","cookie")]
             .into_iter().find_map(|(key,loc)| a.attrs.get(key).map(|attr|(attr,loc)));
-        if binding.is_none() && schema.get("$ref").is_some() {
-            let model = schema["$ref"].as_str().and_then(|s| s.rsplit('/').next()).ok_or("无法解析查询对象")?;
-            let obj = &models.schemas[model];
+        if binding.is_none() && (paging || schema.get("$ref").is_some()) {
+            let obj = if paging {
+                &schema
+            } else {
+                let model = schema["$ref"].as_str().and_then(|s| s.rsplit('/').next()).ok_or("无法解析查询对象")?;
+                &models.schemas[model]
+            };
             let fields = obj["properties"].as_object().ok_or("查询对象含继承或枚举，请明确参数绑定")?;
             for (name,prop) in fields {
                 let mandatory = obj["required"].as_array().is_some_and(|r| r.iter().any(|v| v.as_str()==Some(name)));
