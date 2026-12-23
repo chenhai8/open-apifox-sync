@@ -1,12 +1,17 @@
 id = "chenhai8.open-apifox-sync"
 name = "open-apifox-sync"
-version = "1.0.2"
+version = "1.0.3"
 description = "从当前 Java 方法或 Controller 预览并同步 Spring 接口到 Apifox"
 authors = ["chenhai8"]
 homepage = "https://github.com/chenhai8/open-apifox-sync"
 license = "MIT"
 icon = "icon.svg"
-change-notes = "支持 MyBatis-Plus 分页，入参仅生成 current 和 size，响应保留 records 明细"
+change-notes = """
+- 修复 DTO 内部类解析。
+- 支持泛型元素校验注解识别。
+- 新增 Alt + U 上传快捷键。
+- 优化右键菜单和插件图标展示。
+"""
 categories = ["tools"]
 engines.openidea = "^1.23"
 wasm = "dist/plugin.wasm"
