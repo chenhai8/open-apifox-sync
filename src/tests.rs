@@ -9,6 +9,24 @@ impl schema::Sources for Fixture {
         self.0.set(self.0.get()+1);
         let src = match name {
             "R" => "package shared; public class R<T> { private T data; private int code; }",
+            "DailyReportPushDto" => r#"package demo;
+                import java.util.List;
+                @Data public class DailyReportPushDto {
+                    /** 推送规则 */
+                    @NotNull(message = PushConfigConstant.LIST) @Valid
+                    private List<@NotNull(message = PushConfigConstant.LIST) Rule> processList;
+                    private List<@jakarta.validation.constraints.NotNull Rule> optionalList;
+                    @Data public static class Rule {
+                        /** 项目编号 */
+                        @NotBlank(message = PushConfigConstant.PROJECT)
+                        @Size(max = 50, message = PushConfigConstant.PROJECT)
+                        private String projectCode;
+                        private String projectAlias = "";
+                        private Rule next;
+                        private Detail detail;
+                        static class Detail { private Long id; }
+                    }
+                }"#,
             "Item" => r#"package demo; public class Item {
                 /** 产品码 */ @NotBlank @JsonProperty("product") private String code;
                 private Status state;
@@ -401,4 +419,34 @@ fn matches_controller_title_and_creates_only_on_import() {
     for verb in ["get","post"] {
         assert_eq!(doc["paths"]["/a"][verb]["x-apifox-folder"],r"工单\/维护");
     }
+}
+
+#[test]
+fn nested_rule_in_annotated_list_uses_the_enclosing_source() {
+    let source = Fixture(Cell::new(0));
+    let mut cache = Cache::default();
+    let mut models = Models::new(&mut cache,&source);
+    let c = java::parse(r#"package demo;
+        @RestController class PushConfigController {
+            @PostMapping("/save") public void save(@Valid @RequestBody DailyReportPushDto dto) {}
+        }"#).unwrap();
+    let (doc,_) = api::build(&c,None,&mut models).unwrap();
+    let schemas = &doc["components"]["schemas"];
+    let dto = &schemas["DailyReportPushDto"];
+    assert_eq!(dto["required"],json!(["processList"]));
+    let reference = "#/components/schemas/DailyReportPushDto_Rule";
+    for field in ["processList","optionalList"] {
+        assert_eq!(dto["properties"][field]["type"],"array");
+        assert_eq!(dto["properties"][field]["items"]["$ref"],reference);
+    }
+    let rule = &schemas["DailyReportPushDto_Rule"];
+    assert_eq!(rule["required"],json!(["projectCode"]));
+    let fields = &rule["properties"];
+    let desc = fields["projectCode"]["description"].as_str().unwrap();
+    assert!(desc.contains("项目编号") && desc.contains("@Size(max=50)"));
+    assert_eq!(fields["projectAlias"]["type"],"string");
+    assert_eq!(fields["next"]["$ref"],reference);
+    assert_eq!(fields["detail"]["$ref"],"#/components/schemas/DailyReportPushDto_Rule_Detail");
+    assert_eq!(schemas["DailyReportPushDto_Rule_Detail"]["properties"]["id"]["format"],"int64");
+    assert_eq!(source.0.get(),1);
 }

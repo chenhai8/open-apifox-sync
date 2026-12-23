@@ -19,6 +19,8 @@
 
 打开 `src/main/java` 下的 Controller，将光标放在方法声明、方法体或 Javadoc 内，右键打开 **Apifox · 接口同步**。
 
+在 Java 编辑器内按 **Alt+U**，或直接点击右键菜单第一层的 **上传当前接口到 Apifox…**，即可打开当前接口的上传确认框。预览、整类上传和配置仍在 **Apifox · 接口同步** 子菜单中。快捷键若已被占用，请在 Keymap 中搜索“上传当前接口到 Apifox”重新绑定。
+
 | 同步范围 | 本地预览 | 上传到 Apifox |
 | --- | --- | --- |
 | 光标所在的方法 | 预览当前接口 | 上传当前接口到 Apifox… |
@@ -67,6 +69,10 @@
 Controller 直接接收 `Page<T>`、`IPage<T>` 或 `PageDTO<T>` 时，仅生成 `current`（当前页码）和 `size`（每页条数），不读取入参泛型 `T` 的源码。普通分页参数展开为两个可选查询参数，带 `@RequestBody` 时保留为 JSON 对象。单独声明的查询 DTO 仍正常解析。
 
 分页响应（如 `R<IPage<ReportVo>>`）包含 `records`、`total`、`current`、`size` 和 `pages`，其中 `records` 按实际返回类型生成字段。
+
+## 内部类
+
+DTO 中声明的内部类可作为字段或列表元素，例如 `List<@NotNull(message = "不能为空") Rule>`。内部模型以外部类名作为前缀，如 `DailyReportPushDto_Rule`。元素注解不会把可选列表误标为必填。
 
 ## DTO 校验与时间格式
 

@@ -1,6 +1,7 @@
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
+use std::rc::Rc;
 
 type Result<T> = std::result::Result<T, String>;
 pub type Annotations = BTreeMap<String, BTreeMap<String, String>>;
@@ -25,6 +26,7 @@ pub struct Class {
     pub params: Vec<String>,
     pub parent: String,
     pub fields: Vec<Member>,
+    pub nested: BTreeMap<String, Rc<Class>>,
     pub methods: Vec<Member>,
     pub variants: Vec<String>,
 }
@@ -102,8 +104,22 @@ fn arg(t: &[&str]) -> Result<Member> {
 
 pub fn parse(src: &str) -> Result<Class> {
     if src.len() > 1024 * 1024 { return Err("单个 Java 文件超过 1 MiB".into()); }
-    let t: Vec<_> = TOKEN.find_iter(src).map(|x| x.as_str())
+    let mut t: Vec<_> = TOKEN.find_iter(src).map(|x| x.as_str())
         .filter(|s| !s.starts_with("//") && (!s.starts_with("/*") || s.starts_with("/**"))).collect();
+    // 跳过泛型元素注解，避免把注解括号当作方法或把元素约束算到字段上
+    let mut kept = 0;
+    let mut pos = 0;
+    while pos < t.len() {
+        if t[pos] == "@" && kept > 0 && t[kept-1] == "<" {
+            let (_,skip) = prefix(&t[pos..])?;
+            pos += skip;
+        } else {
+            t[kept] = t[pos];
+            kept += 1;
+            pos += 1;
+        }
+    }
+    t.truncate(kept);
     let mut c = Class::default();
     let mut i = 0;
     while i < t.len() {
@@ -118,7 +134,13 @@ pub fn parse(src: &str) -> Result<Class> {
         if t[i] == "package" { c.package = name; } else { c.imports.push(name); }
         i = n + 1;
     }
-    let (head, skip) = prefix(&t[i..])?;
+    parse_class(src,&t[i..],c,0)
+}
+
+fn parse_class(src: &str, t: &[&str], mut c: Class, depth: usize) -> Result<Class> {
+    if depth > 32 { return Err("内部类嵌套过深".into()); }
+    let mut i = 0;
+    let (head, skip) = prefix(t)?;
     // 只取类注释标题，避免把作者、日期和详细说明作为目录名
     c.folder = t[i..i+skip].iter().rev().find(|s| s.starts_with("/**"))
         .and_then(|s| s.trim_start_matches("/**").trim_end_matches("*/").lines()
@@ -141,7 +163,9 @@ pub fn parse(src: &str) -> Result<Class> {
     if !matches!(kind, "class" | "enum" | "record") || c.attrs.contains_key("FeignClient") {
         return Err("跳过 Feign、接口或非实体声明".into());
     }
-    c.name = (*t.get(i+1).ok_or("缺少类型名")?).into();
+    let name = *t.get(i+1).ok_or("缺少类型名")?;
+    if !c.name.is_empty() { c.name.push('.'); }
+    c.name.push_str(name);
     i += 2;
     if t.get(i) == Some(&"<") {
         let end = close(&t, i, ">")?;
@@ -173,6 +197,17 @@ pub fn parse(src: &str) -> Result<Class> {
         let first = i;
         let (mut m, skip) = prefix(&t[i..end])?;
         i += skip;
+        if matches!(t.get(i).copied(), Some("class" | "record" | "enum")) {
+            let name = *t.get(i+1).ok_or("缺少内部类名")?;
+            let open = t[i..end].iter().position(|s| *s == "{").ok_or("缺少内部类体")? + i;
+            let last = close(t,open,"}")?;
+            let child = Class { package:c.package.clone(), imports:c.imports.clone(),
+                name:c.name.clone(), ..Class::default() };
+            let inner = parse_class(src,&t[first..=last],child,depth+1)?;
+            c.nested.insert(name.to_owned(),Rc::new(inner));
+            i = last+1;
+            continue;
+        }
         let start = i;
         while i < end && !matches!(t[i], "(" | "=" | ";" | "{") { i += 1; }
         if i == end { break; }

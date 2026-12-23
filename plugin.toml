@@ -28,6 +28,10 @@ category = "open-apifox-sync"
 
 [[contributes.menus]]
 menu = "editor.context"
+command = "upload"
+
+[[contributes.menus]]
+menu = "editor.context"
 command = "configure"
 submenu = "Apifox · 接口同步"
 
@@ -69,11 +73,11 @@ submenu = "Apifox · 接口同步"
 id = "upload"
 title = "上传当前接口到 Apifox…"
 category = "open-apifox-sync"
+when = "editorLang == java"
 
-[[contributes.menus]]
-menu = "editor.context"
+[[contributes.keymaps]]
 command = "upload"
-submenu = "Apifox · 接口同步"
+key = "Alt+U"
 
 [[contributes.commands]]
 id = "upload-class"

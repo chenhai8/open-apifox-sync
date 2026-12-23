@@ -101,6 +101,12 @@ pub fn page_parameters() -> Value {
 
 fn resolve(c: &Class, name: &str, vars: &Vars) -> String {
     if let Some(v) = vars.get(name) { return v.clone(); }
+    if let Some(inner) = c.nested.get(name) {
+        return format!("{}.{}",c.package,inner.name);
+    }
+    if c.name.rsplit_once('.').is_some_and(|(_,leaf)| leaf == name) {
+        return format!("{}.{}",c.package,c.name);
+    }
     if name.contains('.') { return name.into(); }
     if let Some(page) = page_type(c,name) { return page.into(); }
     let suffix = format!(".{name}");
@@ -182,6 +188,10 @@ impl<'a> Models<'a> {
 
     fn load(&mut self, c: &Class, full: &str) -> Result<Rc<Class>> {
         if let Some(class) = self.loaded.get(full) { return Ok(class.clone()); }
+        if let Some(inner) = c.nested.values().find(|inner| full == format!("{}.{}",c.package,inner.name)) {
+            self.loaded.insert(full.into(),inner.clone());
+            return Ok(inner.clone());
+        }
         let name = full.rsplit('.').next().unwrap_or_default();
         if name.is_empty() || !full.chars().all(|x| x.is_alphanumeric() || "_$.".contains(x)) {
             return Err(format!("不支持的类型 {full}"));
@@ -242,7 +252,8 @@ impl<'a> Models<'a> {
                 let full = resolve(c,base,vars);
                 let actual: Vec<_> = args.iter().map(|s| qualify(c,s,vars)).collect();
                 let identity = format!("{full}<{:?}", actual);
-                let mut key = name.to_owned();
+                let class = self.load(c,&full)?;
+                let mut key = class.name.replace('.', "_");
                 for a in &actual {
                     key.push('_');
                     key.push_str(&a.chars().map(|x| if x.is_ascii_alphanumeric() { x } else { '_' }).collect::<String>());
@@ -255,7 +266,6 @@ impl<'a> Models<'a> {
                 }
                 if self.keys.len() >= MAX_TYPES { return Err("依赖超过 128 个模型，请分接口上传".into()); }
                 self.keys.insert(key.clone(),identity);
-                let class = self.load(c,&full)?;
                 let bindings: Vars = class.params.iter().cloned().zip(actual).collect();
                 let schema = self.object(&class,&bindings,depth+1)?;
                 self.schemas[&key] = schema;
