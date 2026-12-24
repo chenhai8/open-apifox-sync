@@ -76,9 +76,9 @@ submenu = "Apifox · 接口同步"
 
 [[contributes.commands]]
 id = "upload"
-title = "上传当前接口到 Apifox…"
+title = "Apifox · 上传当前接口…"
 category = "open-apifox-sync"
-when = "editorLang == java"
+when = "editorLangId == java"
 
 [[contributes.keymaps]]
 command = "upload"
